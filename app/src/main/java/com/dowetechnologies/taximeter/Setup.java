@@ -4,7 +4,10 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.View;
 import android.widget.*;
 import org.json.*;
 import java.net.*;
@@ -36,6 +39,8 @@ final class Setup {
     private void settings() {
         LinearLayout list = app.screen("Settings & presets", "settings");
         app.item(list, "Meter preset", meter.preset().optString("name"), this::presetPicker);
+        String ledColor = meter.prefs.getString(Meter.LED_COLOR_PREF, "");
+        app.item(list, "LED color", ledColor.isEmpty() ? "Use the meter preset color" : ledColor, this::chooseLedColor);
         app.item(list, "Custom preset wizard", "Edit rates, schedules, geofences and extras", this::editProfile);
         app.item(list, "Import preset files", "Taxi Meter JSON catalog", () -> app.records.open(Records.IMPORT, "application/json"));
         app.item(list, "Download a preset catalog", "Load a compatible JSON file from an HTTPS URL", this::download);
@@ -48,6 +53,68 @@ final class Setup {
         app.item(list, "GPS settings", "Precision and location access", app::gpsSettings);
         app.item(list, meter.prefs.contains("pin") ? "Remove settings PIN" : "Set a settings PIN", "Protect presets and settings", () -> pin(true));
         if (meter.prefs.contains("pin")) app.item(list, "Lock settings now", "", () -> { unlocked = false; app.showMeter(); });
+    }
+
+    private void chooseLedColor() {
+        String[][] palette = {
+                {"Use preset color", ""}, {"Amber", "#FFCB66"}, {"Red", "#FF6868"},
+                {"Green", "#7CFF9C"}, {"Blue", "#79B5FF"}, {"Cyan", "#63E5F4"},
+                {"Purple", "#C495FF"}, {"White", "#F4F6F8"}, {"Custom hex color", null}
+        };
+        String current = meter.prefs.getString(Meter.LED_COLOR_PREF, "");
+        String preset = (meter.trip == null ? meter.preset() : meter.trip.preset).optString("accent");
+        int customIndex = palette.length - 1;
+        String[] labels = new String[palette.length];
+        String selected = palette[customIndex][0];
+        for (int i = 0; i < palette.length; i++) {
+            labels[i] = palette[i][0];
+            if (current.equals(palette[i][1])) selected = labels[i];
+        }
+
+        LinearLayout form = app.stack();
+        app.pad(form, 18, 8);
+        LedView preview = new LedView(app, Color.parseColor(current.isEmpty() ? preset : current), 5);
+        preview.setBackground(app.shape(MainActivity.SCREEN, MainActivity.LINE, 10));
+        preview.show("12.50", "LED preview, 12.50");
+        form.addView(preview, new LinearLayout.LayoutParams(-1, app.dp(84)));
+        Spinner choice = spinner(form, "Color", labels, selected);
+        LinearLayout custom = app.stack();
+        EditText hex = app.field(custom, "Hex color (#RRGGBB)", current.isEmpty() ? preset : current, TEXT);
+        app.add(form, custom, 0);
+
+        Runnable updatePreview = () -> {
+            int index = choice.getSelectedItemPosition();
+            custom.setVisibility(index == customIndex ? View.VISIBLE : View.GONE);
+            String color = index == customIndex ? Meter.normalizeLedColor(hex.getText().toString()) : palette[index][1];
+            preview.setColor(Color.parseColor(color == null || color.isEmpty() ? preset : color));
+        };
+        choice.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) { updatePreview.run(); }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        hex.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) { updatePreview.run(); }
+            @Override public void afterTextChanged(Editable value) {}
+        });
+        updatePreview.run();
+
+        ScrollView scroll = new ScrollView(app);
+        scroll.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(app).setTitle("LED color").setView(scroll)
+                .setNegativeButton("Cancel", null).setPositiveButton("Apply", null).create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            int index = choice.getSelectedItemPosition();
+            String color = index == customIndex ? Meter.normalizeLedColor(hex.getText().toString()) : palette[index][1];
+            if (color == null) {
+                hex.setError("Enter six hexadecimal digits, such as #FFCB66.");
+                return;
+            }
+            meter.prefs.edit().putString(Meter.LED_COLOR_PREF, color).apply();
+            dialog.dismiss();
+            settings();
+        }));
+        dialog.show();
     }
 
     private void toggle(LinearLayout list, String title, String detail, String key, boolean fallback, boolean changesFare) {

@@ -285,7 +285,8 @@ final class Records {
     }
 
     private String backupContent() throws JSONException {
-        JSONObject options = Meter.object("accuracy", meter.prefs.getInt("accuracy", 25));
+        JSONObject options = Meter.object("accuracy", meter.prefs.getInt("accuracy", 25),
+                Meter.LED_COLOR_PREF, meter.prefs.getString(Meter.LED_COLOR_PREF, ""));
         for (String key : new String[]{"automatic", "lastTariff", "awake", "dim", "speech"})
             Meter.put(options, key, meter.prefs.getBoolean(key, key.equals("awake") || key.equals("lastTariff")));
         return Meter.object("format", "taxi-meter-settings-v1", "presets", meter.presets,
@@ -302,8 +303,11 @@ final class Records {
         int selection = backup.optInt("selected", -1), tariff = backup.optInt("manual", -1);
         JSONObject profile = profiles.optJSONObject(selection);
         int accuracy = settings.optInt("accuracy", 25);
+        String savedColor = settings.optString(Meter.LED_COLOR_PREF, "");
+        String ledColor = savedColor.isEmpty() ? "" : Meter.normalizeLedColor(savedColor);
         if (profile == null || profile.optJSONArray("tariffs").optJSONObject(tariff) == null || accuracy < 5 || accuracy > 100)
             throw new IllegalArgumentException("Invalid settings in backup.");
+        if (ledColor == null) throw new IllegalArgumentException("Invalid LED color in backup.");
         new AlertDialog.Builder(app).setTitle("Restore meter settings?")
                 .setMessage("This replaces the current presets and display preferences.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Restore", (dialog, which) -> {
@@ -311,6 +315,7 @@ final class Records {
                     var edit = meter.prefs.edit().putInt("accuracy", accuracy);
                     for (String key : new String[]{"automatic", "lastTariff", "awake", "dim", "speech"})
                         if (settings.has(key)) edit.putBoolean(key, settings.optBoolean(key));
+                    if (settings.has(Meter.LED_COLOR_PREF)) edit.putString(Meter.LED_COLOR_PREF, ledColor);
                     edit.apply();
                     meter.presets = profiles;
                     meter.selected = selection;

@@ -202,6 +202,8 @@ public final class MainActivity extends Activity {
     void showMeter() {
         LinearLayout main = screen("Taxi Meter", "meter");
         JSONObject profile = meter.trip == null ? meter.preset() : meter.trip.preset;
+        String override = Meter.normalizeLedColor(meter.prefs.getString(Meter.LED_COLOR_PREF, ""));
+        int ledColor = override == null ? accent : Color.parseColor(override);
         LinearLayout head = row();
         TextView name = text(profile.optString("name"), 15, WHITE, true);
         head.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
@@ -232,21 +234,21 @@ public final class MainActivity extends Activity {
         TextView total = text("TOTAL FARE", 12, MUTED, true);
         total.setLetterSpacing(.12f);
         titleLine.addView(total, new LinearLayout.LayoutParams(0, -2, 1));
-        status = text("", 12, accent, true);
+        status = text("", 12, ledColor, true);
         titleLine.addView(status);
         add(display, titleLine, 0);
 
         LinearLayout amount = row();
-        amount.addView(text(profile.optString("currency"), 26, accent, true));
-        fare = new LedView(this, accent, 6);
+        amount.addView(text(profile.optString("currency"), 26, ledColor, true));
+        fare = new LedView(this, ledColor, 6);
         amount.addView(fare, new LinearLayout.LayoutParams(0, dp(wide() ? 122 : 104), 1));
         add(display, amount, 6);
         breakdown = text("", 12, MUTED, false);
         add(display, breakdown, 3);
 
         LinearLayout smaller = row();
-        rate = addReadout(smaller, "Tariff", 2, () -> { if (canEdit()) setup.tariffPicker(); });
-        extra = addReadout(smaller, "Extras", 5, () -> editTrip(this::showExtras));
+        rate = addReadout(smaller, "Tariff", 2, ledColor, () -> { if (canEdit()) setup.tariffPicker(); });
+        extra = addReadout(smaller, "Extras", 5, ledColor, () -> editTrip(this::showExtras));
         add(display, smaller, 12);
 
         boolean hired = meter.trip != null && meter.trip.state().equals("hired");
@@ -274,13 +276,13 @@ public final class MainActivity extends Activity {
         updateReading();
     }
 
-    private LedView addReadout(LinearLayout parent, String name, int digits, Runnable action) {
+    private LedView addReadout(LinearLayout parent, String name, int digits, int color, Runnable action) {
         LinearLayout block = stack();
         pad(block, 10, 7);
         block.setBackground(shape(PANEL, LINE, 9));
         TextView label = text(name, 12, WHITE, true);
         block.addView(label);
-        LedView readout = new LedView(this, accent, digits);
+        LedView readout = new LedView(this, color, digits);
         block.addView(readout, new LinearLayout.LayoutParams(-1, dp(wide() ? 41 : 35)));
         block.setFocusable(true);
         block.setContentDescription(name + " settings");

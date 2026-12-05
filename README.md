@@ -38,6 +38,8 @@ Dispatch stores only the most recent location for each driver. The dashboard req
 3. Add extras, a discount, or a tip. **Stop meter** pauses charging. **Resume hire** continues the same hire.
 4. Choose **Finish & save hire** to keep the trip and open its receipt. Share the receipt PDF or send it to Android Print Service. The menu also has CSV and plain-text hire exports, totals, and the event log.
 
+To change the meter display, open **Menu → Settings & presets → LED color**. Preview a named color or enter a custom hex color, then select **Apply**. Choose **Use preset color** to follow the active meter preset again.
+
 ## Set rates and extras
 
 A preset can contain up to ten tariffs. A tariff can charge by distance or waiting time, by distance plus time, or by time alone. The trip's starting tariff sets the flag drop, included distance, minimum fare, increment, and tax. Later tariff changes affect additional metered charges. Discounts apply to the fare and extras, then tax applies to the discounted amount, and tips are added last.

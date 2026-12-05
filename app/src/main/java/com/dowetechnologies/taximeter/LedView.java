@@ -17,7 +17,7 @@ final class LedView extends View {
     };
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
-    private final int accent;
+    private int accent;
     private String value = "";
     private final int slots;
 
@@ -31,6 +31,12 @@ final class LedView extends View {
     void show(String value, String description) {
         if (!this.value.equals(value)) { this.value = value; invalidate(); }
         if (!description.contentEquals(getContentDescription() == null ? "" : getContentDescription())) setContentDescription(description);
+    }
+
+    void setColor(int color) {
+        if (accent == color) return;
+        accent = color;
+        invalidate();
     }
 
     @Override protected void onDraw(Canvas canvas) {

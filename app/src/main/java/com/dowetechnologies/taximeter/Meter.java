@@ -7,6 +7,7 @@ import java.time.*;
 import java.util.*;
 
 final class Meter {
+    static final String LED_COLOR_PREF = "ledColor";
     static final String[] EXTRA_NAMES = {"Extra passenger", "Bag", "Toll", "Airport fee", "Station fee", "Card payment", "Check payment"};
     static final double[] EXTRA_DEFAULTS = {.20, .10, 1, 1.60, .50, 10, 1};
 
@@ -26,6 +27,12 @@ final class Meter {
     static JSONObject parse(String text) {
         try { return new JSONObject(text); }
         catch (JSONException e) { throw new IllegalArgumentException("Invalid JSON"); }
+    }
+
+    static String normalizeLedColor(String input) {
+        String color = input.trim();
+        if (!color.matches("#?[0-9a-fA-F]{6}")) return null;
+        return (color.startsWith("#") ? color : "#" + color).toUpperCase(Locale.ROOT);
     }
 
     static JSONArray array(Object... values) {
