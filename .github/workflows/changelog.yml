@@ -1,0 +1,56 @@
+name: Generate changelog
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  changelog:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out commit history
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Write changelog
+        shell: python
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          import os
+          import subprocess
+          from pathlib import Path
+
+          before = os.environ['BEFORE']
+          after = os.environ['AFTER']
+          ref_name = os.environ['GITHUB_REF_NAME']
+          has_baseline = subprocess.run(
+              ['git', 'cat-file', '-e', f'{before}^{{commit}}'],
+              stderr=subprocess.DEVNULL,
+          ).returncode == 0
+          commit_range = f'{before}..{after}' if has_baseline else after
+          changes = subprocess.check_output(
+              ['git', 'log', '--no-show-signature', '--encoding=UTF-8',
+               '--format=- %s (%h)', commit_range, '--'],
+              encoding='utf-8', errors='replace',
+          ).strip()
+
+          sections = ['# Taxi Meter changelog', f'Ref `{ref_name}`', f'Commit range `{commit_range}`']
+          if not has_baseline:
+              sections.append('Showing the history available at this ref.')
+          sections.append(changes or 'No commits added by this push.')
+          Path('CHANGELOG.md').write_text('\n\n'.join(sections) + '\n', encoding='utf-8')
+
+      - name: Upload changelog
+        uses: actions/upload-artifact@v4
+        with:
+          name: Taxi-Meter-changelog-${{ github.run_number }}
+          path: CHANGELOG.md
+          if-no-files-found: error
