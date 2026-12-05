@@ -287,7 +287,7 @@ final class Records {
     private String backupContent() throws JSONException {
         JSONObject options = Meter.object("accuracy", meter.prefs.getInt("accuracy", 25),
                 Meter.LED_COLOR_PREF, meter.prefs.getString(Meter.LED_COLOR_PREF, ""));
-        for (String key : new String[]{"automatic", "lastTariff", "awake", "dim", "speech"})
+        for (String key : new String[]{"automatic", "lastTariff", "awake", "dim", "speech", Meter.DASHBOARD_PREF})
             Meter.put(options, key, meter.prefs.getBoolean(key, key.equals("awake") || key.equals("lastTariff")));
         return Meter.object("format", "taxi-meter-settings-v1", "presets", meter.presets,
                 "selected", meter.selected, "manual", meter.manual, "options", options).toString(2);
@@ -313,7 +313,7 @@ final class Records {
                 .setNegativeButton("Cancel", null).setPositiveButton("Restore", (dialog, which) -> {
                     if (!app.setup.allowed() || meter.trip != null) return;
                     var edit = meter.prefs.edit().putInt("accuracy", accuracy);
-                    for (String key : new String[]{"automatic", "lastTariff", "awake", "dim", "speech"})
+                    for (String key : new String[]{"automatic", "lastTariff", "awake", "dim", "speech", Meter.DASHBOARD_PREF})
                         if (settings.has(key)) edit.putBoolean(key, settings.optBoolean(key));
                     if (settings.has(Meter.LED_COLOR_PREF)) edit.putString(Meter.LED_COLOR_PREF, ledColor);
                     edit.apply();

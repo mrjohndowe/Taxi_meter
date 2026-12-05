@@ -29,8 +29,10 @@ public final class MainActivity extends Activity {
     private LinearLayout root, body;
     private ScrollView scroll;
     private TextView status, signal, metrics, breakdown;
+    private TextView elapsed, distanceReadout, dashboardTariff;
     private TextView dispatchStatus, dispatchToggle;
     private LedView fare, rate, extra;
+    private boolean meterHasTrip, meterHiring;
     private boolean locked, speechReady, keepScreen;
     private TextToSpeech speech;
     private String page = "";
@@ -212,6 +214,14 @@ public final class MainActivity extends Activity {
         head.addView(signal);
         add(main, head, 0);
 
+        meterHasTrip = meter.trip != null;
+        meterHiring = meterHasTrip && meter.trip.state().equals("hired");
+        if (meter.prefs.getBoolean(Meter.DASHBOARD_PREF, false)) {
+            showDashboard(main, profile.optString("currency"), ledColor);
+            updateReading();
+            return;
+        }
+        elapsed = distanceReadout = dashboardTariff = null;
         LinearLayout arrangement = wide() ? row() : stack();
         arrangement.setGravity(Gravity.TOP);
         add(main, arrangement, 12);
@@ -247,46 +257,113 @@ public final class MainActivity extends Activity {
         add(display, breakdown, 3);
 
         LinearLayout smaller = row();
-        rate = addReadout(smaller, "Tariff", 2, ledColor, () -> { if (canEdit()) setup.tariffPicker(); });
-        extra = addReadout(smaller, "Extras", 5, ledColor, () -> editTrip(this::showExtras));
+        int compactHeight = wide() ? 41 : 35;
+        rate = addReadout(smaller, "Tariff", 2, compactHeight, ledColor, this::chooseTariff);
+        extra = addReadout(smaller, "Extras", 5, compactHeight, ledColor, () -> editTrip(this::showExtras));
         add(display, smaller, 12);
 
-        boolean hired = meter.trip != null && meter.trip.state().equals("hired");
-        String primary = meter.trip == null ? "Start hire" : hired ? "Stop meter" : "Resume hire";
+        String primary = !meterHasTrip ? "Start hire" : meterHiring ? "Stop meter" : "Resume hire";
         add(controls, button(locked ? "Controls locked" : primary, !locked, () -> {
             if (!canEdit()) return;
-            if (hired) stopHire(); else beginHire();
+            if (meterHiring) stopHire(); else beginHire();
         }), 0);
-        if (meter.trip != null) {
-            LinearLayout actions = row();
-            weight(actions, button("Discount", false, () -> editTrip(this::discount)), 0);
-            weight(actions, button("Tip", false, () -> editTrip(() -> amountDialog("Tip", meter.trip.data.optDouble("tip", 0), 100000, amountValue -> {
-                Meter.put(meter.trip.data, "tip", amountValue);
-                meter.event("Tip updated");
-                showMeter();
-            }))), 7);
-            weight(actions, button("Extras", false, () -> editTrip(this::showExtras)), 7);
-            add(controls, actions, 7);
+        addHireActions(controls);
+        if (meterHasTrip) {
             add(controls, button("Finish & save hire", false, () -> editTrip(this::confirmFinish)), 7);
-        } else {
-            add(controls, button("Hire history", false, records::history), 7);
         }
         metrics = text("", 13, MUTED, false);
         add(controls, metrics, 11);
         updateReading();
     }
 
-    private LedView addReadout(LinearLayout parent, String name, int digits, int color, Runnable action) {
+    private void showDashboard(LinearLayout main, String currency, int color) {
+        rate = null;
+        status = text("", 13, color, true);
+        add(main, status, 8);
+
+        LinearLayout amounts = row();
+        int height = wide() ? 84 : 66;
+        fare = addReadout(amounts, "Total fare (" + currency + ")", 6, height, color, null);
+        extra = addReadout(amounts, "Extras (" + currency + ")", 5, height, color, () -> editTrip(this::showExtras));
+        add(main, amounts, 8);
+
+        LinearLayout readings = row();
+        elapsed = addDashboardReading(readings, "Trip time", null);
+        distanceReadout = addDashboardReading(readings, "Distance", null);
+        dashboardTariff = addDashboardReading(readings, "Tariff", this::chooseTariff);
+        add(main, readings, 8);
+
+        LinearLayout controls = row();
+        addDashboardControl(controls, "Vacant", !meterHasTrip, meterHasTrip, () -> editTrip(this::confirmFinish));
+        addDashboardControl(controls, meterHiring ? "Hired" : meterHasTrip ? "Resume" : "Hire", meterHiring, !meterHiring, () -> {
+            if (canEdit()) beginHire();
+        });
+        addDashboardControl(controls, meterHasTrip && !meterHiring ? "Stopped" : "Stop",
+                meterHasTrip && !meterHiring, meterHiring, () -> editTrip(this::stopHire));
+        add(main, controls, 10);
+        addHireActions(main);
+
+        breakdown = text("", 12, MUTED, false);
+        add(main, breakdown, 8);
+        metrics = text("", 13, MUTED, false);
+        add(main, metrics, 4);
+    }
+
+    private TextView addDashboardReading(LinearLayout parent, String label, Runnable action) {
+        LinearLayout cell = stack();
+        pad(cell, 10, 8);
+        cell.setBackground(shape(PANEL, LINE, 9));
+        cell.addView(text(label, 12, MUTED, true));
+        TextView value = text("", 16, WHITE, true);
+        add(cell, value, 4);
+        if (action != null) {
+            cell.setFocusable(true);
+            cell.setOnClickListener(view -> action.run());
+        }
+        weight(parent, cell, parent.getChildCount() == 0 ? 0 : 8);
+        return value;
+    }
+
+    private void addDashboardControl(LinearLayout parent, String label, boolean active, boolean available, Runnable action) {
+        TextView control = button(label, active, action);
+        control.setEnabled(available && !locked);
+        if (!active && !control.isEnabled()) control.setAlpha(.55f);
+        weight(parent, control, parent.getChildCount() == 0 ? 0 : 7);
+    }
+
+    private void chooseTariff() {
+        if (canEdit()) setup.tariffPicker();
+    }
+
+    private void addHireActions(LinearLayout controls) {
+        if (!meterHasTrip) {
+            add(controls, button("Hire history", false, records::history), 7);
+            return;
+        }
+        LinearLayout actions = row();
+        weight(actions, button("Discount", false, () -> editTrip(this::discount)), 0);
+        weight(actions, button("Tip", false, () -> editTrip(() -> amountDialog("Tip", meter.trip.data.optDouble("tip", 0), 100000, amountValue -> {
+            Meter.put(meter.trip.data, "tip", amountValue);
+            meter.event("Tip updated");
+            showMeter();
+        }))), 7);
+        weight(actions, button("Extras", false, () -> editTrip(this::showExtras)), 7);
+        add(controls, actions, 7);
+    }
+
+    private LedView addReadout(LinearLayout parent, String name, int digits, int height, int color, Runnable action) {
         LinearLayout block = stack();
         pad(block, 10, 7);
         block.setBackground(shape(PANEL, LINE, 9));
         TextView label = text(name, 12, WHITE, true);
         block.addView(label);
         LedView readout = new LedView(this, color, digits);
-        block.addView(readout, new LinearLayout.LayoutParams(-1, dp(wide() ? 41 : 35)));
-        block.setFocusable(true);
-        block.setContentDescription(name + " settings");
-        block.setOnClickListener(v -> action.run());
+        block.addView(readout, new LinearLayout.LayoutParams(-1, dp(height)));
+        if (action != null) {
+            block.setFocusable(true);
+            block.setContentDescription(name + " settings");
+            block.setOnClickListener(v -> action.run());
+        }
         weight(parent, block, parent.getChildCount() == 0 ? 0 : 8);
         return readout;
     }
@@ -303,19 +380,12 @@ public final class MainActivity extends Activity {
     private void updateReading() {
         Meter.Trip trip = meter.trip;
         boolean hiring = trip != null && trip.state().equals("hired");
-        String nextStatus = trip == null ? "●  FOR HIRE" : hiring ? "●  HIRED" : "●  STOPPED";
-        if (!nextStatus.contentEquals(status.getText())) {
-            status.setText(nextStatus);
-            LinearLayout controls = (LinearLayout) metrics.getParent();
-            if (controls != null && controls.getChildCount() > 0) {
-                TextView primary = (TextView) controls.getChildAt(0);
-                String label = locked ? "Controls locked" : trip == null ? "Start hire" : hiring ? "Stop meter" : "Resume hire";
-                if (!label.contentEquals(primary.getText())) {
-                    showMeter();
-                    return;
-                }
-            }
+        if (meterHasTrip != (trip != null) || meterHiring != hiring) {
+            showMeter();
+            return;
         }
+        String nextStatus = trip == null ? "●  FOR HIRE" : hiring ? "●  HIRED" : "●  STOPPED";
+        if (!nextStatus.contentEquals(status.getText())) status.setText(nextStatus);
         TripService service = TripService.active;
         signal.setText(service == null ? TripService.available(this) ? "GPS ready" : "GPS off" : service.signal());
         signal.setTextColor(service != null && service.fixed() ? GREEN : MUTED);
@@ -324,25 +394,33 @@ public final class MainActivity extends Activity {
         long extrasAmount = trip == null ? 0 : trip.extras();
         fare.show(Meter.digits(amount), "Total fare " + money(amount));
         extra.show(Meter.digits(extrasAmount), "Extras " + money(extrasAmount));
-        rate.show(Integer.toString(index), "Tariff " + index);
+        if (rate != null) rate.show(Integer.toString(index), "Tariff " + index);
         breakdown.setText(trip == null ? "Ready for the next hire" : "Metered " + money(trip.fare())
                 + (trip.discount() > 0 ? "   −" + money(trip.discount()) : "")
                 + (trip.tax() > 0 ? "   Tax " + money(trip.tax()) : "")
                 + (trip.tip() > 0 ? "   Tip " + money(trip.tip()) : ""));
         JSONObject profile = trip == null ? meter.preset() : trip.preset;
         JSONObject tariff = trip == null ? profile.optJSONArray("tariffs").optJSONObject(meter.manual) : trip.currentRate();
+        long elapsedSeconds = trip == null ? 0 : (long) trip.data.optDouble("seconds", 0);
+        if (elapsed != null) {
+            elapsed.setText(String.format(Locale.US, "%02d:%02d:%02d", elapsedSeconds / 3600, elapsedSeconds / 60 % 60, elapsedSeconds % 60));
+            distanceReadout.setText(trip == null ? distance(0, profile.optString("units")) : distance(trip));
+            dashboardTariff.setText(Integer.toString(index));
+        }
         if (trip == null) metrics.setText(tariff.optString("name") + "  ·  Flag drop " + money(Meter.cents(tariff.optDouble("flag"))));
         else {
-            long seconds = (long) trip.data.optDouble("seconds", 0);
-            metrics.setText(distance(trip) + "   ·   " + String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60)
-                    + "   ·   " + tariff.optString("name"));
+            metrics.setText(elapsed != null ? tariff.optString("name") : distance(trip) + "   ·   "
+                    + String.format(Locale.US, "%d:%02d", elapsedSeconds / 60, elapsedSeconds % 60) + "   ·   " + tariff.optString("name"));
         }
     }
 
     static String distance(Meter.Trip trip) {
-        String units = trip.preset.optString("units");
+        return distance(trip.data.optDouble("meters", 0), trip.preset.optString("units"));
+    }
+
+    private static String distance(double meters, String units) {
         double divisor = units.equals("mi") ? 1609.344 : units.equals("km") ? 1000 : units.equals("yd") ? .9144 : 1;
-        return String.format(Locale.US, units.matches("yd|m") ? "%.0f %s" : "%.2f %s", trip.data.optDouble("meters", 0) / divisor, units);
+        return String.format(Locale.US, units.matches("yd|m") ? "%.0f %s" : "%.2f %s", meters / divisor, units);
     }
 
     private void brightness(float value) {

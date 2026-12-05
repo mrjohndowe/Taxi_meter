@@ -40,6 +40,8 @@ Dispatch stores only the most recent location for each driver. The dashboard req
 
 To change the meter display, open **Menu → Settings & presets → LED color**. Preview a named color or enter a custom hex color, then select **Apply**. Choose **Use preset color** to follow the active meter preset again.
 
+Turn on **Menu → Settings & presets → Dashboard mode** for side-by-side fare and extras displays, elapsed trip time, distance, and tariff. **Hire** starts a trip, **Stop** pauses it, and **Vacant** confirms finishing and saving it. Turn Dashboard mode off to return to the standard meter.
+
 ## Set rates and extras
 
 A preset can contain up to ten tariffs. A tariff can charge by distance or waiting time, by distance plus time, or by time alone. The trip's starting tariff sets the flag drop, included distance, minimum fare, increment, and tax. Later tariff changes affect additional metered charges. Discounts apply to the fare and extras, then tax applies to the discounted amount, and tips are added last.

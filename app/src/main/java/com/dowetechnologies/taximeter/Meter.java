@@ -8,6 +8,7 @@ import java.util.*;
 
 final class Meter {
     static final String LED_COLOR_PREF = "ledColor";
+    static final String DASHBOARD_PREF = "dashboardMode";
     static final String[] EXTRA_NAMES = {"Extra passenger", "Bag", "Toll", "Airport fee", "Station fee", "Card payment", "Check payment"};
     static final double[] EXTRA_DEFAULTS = {.20, .10, 1, 1.60, .50, 10, 1};
 
