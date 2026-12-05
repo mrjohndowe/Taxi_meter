@@ -1,0 +1,40 @@
+name: Deploy Dispatch Dashboard
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dispatch/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: dispatch-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out site
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+      - name: Upload dispatch site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dispatch
+      - name: Deploy to Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

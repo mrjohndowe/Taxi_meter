@@ -10,6 +10,9 @@ jobs:
     if: ${{ !github.event.deleted }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      version_name: ${{ steps.version.outputs.name }}
+      version_code: ${{ steps.version.outputs.code }}
 
     steps:
       - name: Check out code
@@ -35,9 +38,70 @@ jobs:
       - name: Build debug APK
         run: bash ./gradlew --no-daemon :app:assembleDebug
 
+      - name: Read APK version
+        id: version
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          metadata = Path('app/build/outputs/apk/debug/output-metadata.json')
+          apk, = json.loads(metadata.read_text(encoding='utf-8'))['elements']
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f"name={apk['versionName']}", file=output)
+              print(f"code={apk['versionCode']}", file=output)
+
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Taxi-Meter-debug-${{ github.run_number }}
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  release:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: release-${{ github.ref }}
+    permissions:
+      actions: read
+      contents: write
+
+    steps:
+      - name: Publish versioned APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if [[ ! "$VERSION_NAME" =~ ^[0-9][0-9A-Za-z.+-]*$ || "$tag" != "v$VERSION_NAME" ]]; then
+            printf 'Release tag %s must match APK version v%s.\n' "$tag" "$VERSION_NAME" >&2
+            exit 1
+          fi
+
+          filename="Taxi-Meter-${VERSION_NAME}-debug.apk"
+          if assets=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null); then
+            if grep -Fxq -- "$filename" <<< "$assets"; then
+              printf 'Release %s already has %s.\n' "$tag" "$filename"
+              exit 0
+            fi
+            release_exists=true
+          else
+            release_exists=false
+          fi
+
+          gh run download "$GITHUB_RUN_ID" --name "Taxi-Meter-debug-$GITHUB_RUN_NUMBER" --dir release
+          mv -- release/app-debug.apk "release/$filename"
+          if [[ "$release_exists" == true ]]; then
+            gh release upload "$tag" "release/$filename"
+          else
+            gh release create "$tag" "release/$filename" --verify-tag --generate-notes \
+              --title "Taxi Meter $VERSION_NAME" \
+              --notes "Android version $VERSION_NAME (version code $VERSION_CODE). This release includes a debug APK for testing."
+          fi

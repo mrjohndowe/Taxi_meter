@@ -2,9 +2,34 @@
 
 Taxi Meter is a native Android app for tracking taxi and private-hire fares. It runs on Android 8.0 and later. The dark meter uses seven-segment digits and adapts to portrait, landscape, and multi-window layouts.
 
+## Android previews
+
+[Portrait layout](docs/screenshots/meter-portrait-layout.png) · [Landscape layout](docs/screenshots/meter-landscape-layout.png)
+
+![Landscape meter layout with an example fare, tariff and extras](docs/screenshots/meter-landscape-layout.png)
+
 ## Build
 
 Open this project in Android Studio with JDK 17 and Android SDK Platform 37. On Windows, run `gradlew.bat :app:assembleDebug`. The debug APK is produced at `app/build/outputs/apk/debug/app-debug.apk`.
+
+## GitHub releases
+
+Each push builds a debug APK. A version tag such as `v1.1.0` also publishes a GitHub Release with generated notes and `Taxi-Meter-1.1.0-debug.apk`. Update `versionName` and increment `versionCode` in `app/build.gradle` for a new version. The tag must match the APK's `versionName` with a `v` prefix.
+
+## Dispatch dashboard
+
+The Pages dashboard shows available drivers and drivers on a hire. It refreshes every ten seconds and removes a pin from the map when its last fix is 90 seconds old. The roster still shows drivers who are offline or whose location is stale.
+
+![Dispatch dashboard showing sample drivers in Pueblo, Colorado](docs/screenshots/dispatch-desktop.png)
+
+[Mobile preview](docs/screenshots/dispatch-mobile.png)
+
+1. In **GitHub → Settings → Pages**, select **GitHub Actions** as the source. Push the dispatch files to `main` or run **Deploy Dispatch Dashboard** from Actions. The expected project URL is [Taxi Meter Dispatch](https://mrjohndowe.github.io/Taxi_meter/).
+2. In your Supabase project, run [dispatch.sql](supabase/dispatch.sql) in the SQL Editor. Add a dispatcher account under **Authentication → Users**. If only administrators should add accounts, disable public signup in the project's authentication settings.
+3. On the dispatch dashboard, sign in with that account using the Supabase project URL and its `sb_publishable_…` key. Select **Add driver** and privately share the pairing code with the driver. Each dispatcher account manages its own roster.
+4. On Android, open **Menu → Dispatch sharing**, paste the code, grant precise location, and select **Start sharing**. Sharing continues between hires until the driver selects **Stop sharing**. Removing a driver from the dashboard revokes that driver's pairing code.
+
+Dispatch stores only the most recent location for each driver. The dashboard requires sign-in to read locations. Drivers send no fares, receipts, or trip history to dispatch.
 
 ## Run a hire
 
@@ -32,7 +57,7 @@ Use this XML format for **Preset wizard → Import extras XML**.
 
 ## Integration scope
 
-This version uses Android GPS and stores its hires locally. It includes sample presets and accepts user-provided catalogs. It has no connection to Planet Coops' tariff feed, cloud tracking, dispatch API, POS providers, or Bluetooth and OBD hardware. Use Android sharing to send exports through your chosen email app.
+This version uses Android GPS and stores its hires locally. It includes sample presets and accepts user-provided catalogs. Supabase receives live driver location only when dispatch sharing is turned on. Use Android sharing to send exports through your chosen email app.
 
 The included rates are for setup and demonstration. Verify your actual tariff configuration and meter accuracy before charging passengers.
 

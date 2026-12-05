@@ -49,7 +49,7 @@ jobs:
           Path('CHANGELOG.md').write_text('\n\n'.join(sections) + '\n', encoding='utf-8')
 
       - name: Upload changelog
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Taxi-Meter-changelog-${{ github.run_number }}
           path: CHANGELOG.md

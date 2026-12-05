@@ -29,6 +29,7 @@ public final class MainActivity extends Activity {
     private LinearLayout root, body;
     private ScrollView scroll;
     private TextView status, signal, metrics, breakdown;
+    private TextView dispatchStatus, dispatchToggle;
     private LedView fare, rate, extra;
     private boolean locked, speechReady, keepScreen;
     private TextToSpeech speech;
@@ -47,7 +48,12 @@ public final class MainActivity extends Activity {
             if (root != null) fitInsets(insets);
             return insets;
         });
-        showMeter();
+        if (getIntent().getBooleanExtra("openDispatch", false)) showDispatch(); else showMeter();
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.getBooleanExtra("openDispatch", false)) showDispatch();
     }
 
     private void fitInsets(WindowInsets insets) {
@@ -286,6 +292,7 @@ public final class MainActivity extends Activity {
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             if (page.equals("meter")) updateReading();
+            if (page.equals("dispatch")) refreshDispatch();
             if (keepScreen && SystemClock.elapsedRealtime() - touchAt > 30000) brightness(.13f);
             handler.postDelayed(this, 500);
         }
@@ -401,6 +408,10 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == 201) beginHire();
+        if (request == 202) {
+            if (TripService.available(this)) startDispatch();
+            else toast("Turn on precise location and GPS to start sharing.");
+        }
     }
 
     private void stopHire() {
@@ -526,7 +537,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        String[] entries = {"Settings & presets", "Hire history", "Totals", "Event log", "Export hire logs", "Backup", "Restore", "GPS settings", "Lock meter controls", "About Taxi Meter"};
+        String[] entries = {"Settings & presets", "Hire history", "Totals", "Event log", "Export hire logs", "Backup", "Restore", "GPS settings", "Lock meter controls", "About Taxi Meter", "Dispatch sharing"};
         new AlertDialog.Builder(this).setTitle("Taxi Meter").setItems(entries, (d, item) -> {
             switch (item) {
                 case 0 -> setup.open();
@@ -538,11 +549,81 @@ public final class MainActivity extends Activity {
                 case 6 -> records.restore();
                 case 7 -> gpsSettings();
                 case 8 -> { locked = true; showMeter(); }
-                case 9 -> new AlertDialog.Builder(this).setTitle("Taxi Meter 1.0")
+                case 9 -> new AlertDialog.Builder(this).setTitle(versionTitle())
                         .setMessage("Configure your own tariffs, track hires and share itemized receipts. The included city presets contain sample rates.")
                         .setPositiveButton("Close", null).show();
+                case 10 -> showDispatch();
             }
         }).show();
+    }
+
+    private String versionTitle() {
+        try { return "Taxi Meter " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (PackageManager.NameNotFoundException error) { return "Taxi Meter"; }
+    }
+
+    private void showDispatch() {
+        LinearLayout list = screen("Dispatch sharing", "dispatch");
+        boolean paired = meter.prefs.contains(DispatchSharingService.CONFIG_KEY);
+        add(list, text("Share live GPS with your dispatcher while you are on duty. Taxi Meter can keep sharing while the screen is off.", 15, MUTED, false), 5);
+        dispatchStatus = text("", 15, WHITE, true);
+        add(list, dispatchStatus, 16);
+        if (paired) {
+            dispatchToggle = button("Start sharing", true, () -> {
+                if (DispatchSharingService.active != null) {
+                    stopService(new Intent(this, DispatchSharingService.class));
+                } else startDispatch();
+            });
+            add(list, dispatchToggle, 14);
+        } else dispatchToggle = null;
+        add(list, button(paired ? "Replace pairing code" : "Paste pairing code", false, this::pairDispatch), 8);
+        if (paired) add(list, button("Forget pairing", false, () -> {
+            if (DispatchSharingService.active != null) { toast("Stop sharing first."); return; }
+            meter.prefs.edit().remove(DispatchSharingService.CONFIG_KEY).apply();
+            DispatchSharingService.status = "Sharing off";
+            showDispatch();
+        }), 8);
+        refreshDispatch();
+    }
+
+    private void refreshDispatch() {
+        if (dispatchToggle != null) dispatchToggle.setText(DispatchSharingService.active == null ? "Start sharing" : "Stop sharing");
+        dispatchStatus.setText(dispatchToggle == null ? "Pair with your dispatcher" : DispatchSharingService.status);
+    }
+
+    private void pairDispatch() {
+        if (DispatchSharingService.active != null) { toast("Stop sharing first."); return; }
+        LinearLayout form = stack();
+        pad(form, 18, 8);
+        EditText code = field(form, "Dispatcher pairing code", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Pair with dispatch").setView(form)
+                .setNegativeButton("Cancel", null).setPositiveButton("Save", null).create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String value = code.getText().toString().trim();
+            try {
+                new DispatchSharingService.Pairing(value);
+                meter.prefs.edit().putString(DispatchSharingService.CONFIG_KEY, value).apply();
+                DispatchSharingService.status = "Sharing off";
+                dialog.dismiss();
+                showDispatch();
+            } catch (IllegalArgumentException error) { code.setError("Paste a valid pairing code from your dispatcher."); }
+        }));
+        dialog.show();
+    }
+
+    private void startDispatch() {
+        if (!meter.prefs.contains(DispatchSharingService.CONFIG_KEY) || DispatchSharingService.active != null) return;
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 202);
+            return;
+        }
+        if (!TripService.available(this)) { toast("Turn on GPS to start sharing."); return; }
+        try {
+            DispatchSharingService.status = "Starting location sharing…";
+            startForegroundService(new Intent(this, DispatchSharingService.class));
+        } catch (RuntimeException error) {
+            DispatchSharingService.status = "Android could not start location sharing.";
+        }
     }
 
     void speak(String message) {
