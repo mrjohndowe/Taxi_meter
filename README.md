@@ -14,7 +14,7 @@ Open this project in Android Studio with JDK 17 and Android SDK Platform 37. On 
 
 ## GitHub releases
 
-Each push builds a debug APK. A version tag such as `v1.1.0` also publishes a GitHub Release with generated notes and `Taxi-Meter-1.1.0-debug.apk`. Update `versionName` and increment `versionCode` in `app/build.gradle` for a new version. The tag must match the APK's `versionName` with a `v` prefix.
+Each push builds a debug APK. A push to `main` publishes the first successful build of each APK version as a GitHub Release, with generated notes and a file such as `Taxi-Meter-1.1.0-debug.apk`. The workflow creates the matching tag when needed. A manual tag push also works when the tag matches the APK version, such as `v1.1.0` for version `1.1.0`. Update `versionName` and increment `versionCode` in `app/build.gradle` to publish another version. Repeated builds of a version keep its existing release asset.
 
 ## Dispatch dashboard
 
