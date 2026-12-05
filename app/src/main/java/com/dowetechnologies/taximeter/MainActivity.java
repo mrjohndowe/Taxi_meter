@@ -1,0 +1,563 @@
+package com.dowetechnologies.taximeter;
+
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.*;
+import android.provider.Settings;
+import android.speech.tts.TextToSpeech;
+import android.text.InputType;
+import android.view.*;
+import android.widget.*;
+import org.json.*;
+import java.time.ZonedDateTime;
+import java.util.Locale;
+
+public final class MainActivity extends Activity {
+    static final int BG = 0xff101317, PANEL = 0xff191E24, SCREEN = 0xff0C0F12;
+    static final int WHITE = 0xffF4F6F8, MUTED = 0xffA5AFBA, LINE = 0xff343D48, GREEN = 0xff83EB9C;
+    final Handler handler = new Handler(Looper.getMainLooper());
+    Meter meter;
+    Setup setup;
+    Records records;
+    int accent;
+    private LinearLayout root, body;
+    private ScrollView scroll;
+    private TextView status, signal, metrics, breakdown;
+    private LedView fare, rate, extra;
+    private boolean locked, speechReady, keepScreen;
+    private TextToSpeech speech;
+    private String page = "";
+    private long touchAt;
+
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        meter = Meter.get(this);
+        setup = new Setup(this);
+        records = new Records(this);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        if (saved != null) locked = saved.getBoolean("locked");
+        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+            if (root != null) fitInsets(insets);
+            return insets;
+        });
+        showMeter();
+    }
+
+    private void fitInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            var keyboard = insets.getInsets(WindowInsets.Type.ime());
+            root.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, keyboard.bottom));
+        }
+    }
+
+    @Override protected void onResume() { super.onResume(); touchAt = SystemClock.elapsedRealtime(); handler.post(refresh); }
+    @Override protected void onPause() {
+        handler.removeCallbacks(refresh);
+        brightness(-1);
+        super.onPause();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putBoolean("locked", locked);
+        super.onSaveInstanceState(out);
+    }
+
+    @Override protected void onDestroy() { if (speech != null) speech.shutdown(); super.onDestroy(); }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        touchAt = SystemClock.elapsedRealtime();
+        brightness(-1);
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override public void onBackPressed() {
+        if (!page.equals("meter")) showMeter();
+        else super.onBackPressed();
+    }
+
+    int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    boolean wide() { return getResources().getConfiguration().screenWidthDp >= 590; }
+    String money(long cents) { return (meter.trip == null ? meter.preset().optString("currency") : meter.trip.currency()) + Meter.digits(cents); }
+
+    GradientDrawable shape(int color, int border, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        if (border != 0) drawable.setStroke(dp(1), border);
+        return drawable;
+    }
+
+    LinearLayout stack() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
+    LinearLayout row() { LinearLayout l = new LinearLayout(this); l.setGravity(Gravity.CENTER_VERTICAL); return l; }
+
+    TextView text(String content, float size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(content);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setIncludeFontPadding(false);
+        if (bold) view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return view;
+    }
+
+    TextView button(String label, boolean primary, Runnable action) {
+        TextView button = text(label, 14, primary ? BG : WHITE, true);
+        button.setGravity(Gravity.CENTER);
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(12), dp(6), dp(12), dp(6));
+        button.setBackground(shape(primary ? accent : PANEL, primary ? 0 : LINE, 11));
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
+        button.setForeground(getDrawable(ripple.resourceId));
+        button.setFocusable(true);
+        button.setOnClickListener(v -> action.run());
+        button.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(Button.class.getName());
+            }
+        });
+        return button;
+    }
+
+    void add(LinearLayout parent, View child, int top) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(top);
+        parent.addView(child, lp);
+    }
+
+    void weight(LinearLayout parent, View child, int left) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.leftMargin = dp(left);
+        parent.addView(child, lp);
+    }
+
+    void pad(View view, int horizontal, int vertical) { view.setPadding(dp(horizontal), dp(vertical), dp(horizontal), dp(vertical)); }
+
+    LinearLayout screen(String title, String key) {
+        page = key;
+        accent = Color.parseColor((meter.trip == null ? meter.preset() : meter.trip.preset).optString("accent"));
+        root = stack();
+        root.setBackgroundColor(BG);
+        setContentView(root);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsets insets = root.getRootWindowInsets();
+            if (insets != null) fitInsets(insets);
+        }
+        root.requestApplyInsets();
+        boolean main = key.equals("meter");
+        LinearLayout bar = row();
+        pad(bar, 16, 9);
+        if (!main) bar.addView(button("‹  Back", false, this::showMeter));
+        TextView heading = text(title, main ? 23 : 21, WHITE, true);
+        if (!main) heading.setPadding(dp(14), 0, 0, 0);
+        bar.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        if (main) bar.addView(button(locked ? "Unlock" : "Menu", false, () -> {
+            if (locked) { locked = false; showMeter(); }
+            else showMenu();
+        }));
+        root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(main);
+        scroll.setClipToPadding(false);
+        body = stack();
+        body.setGravity(Gravity.CENTER_HORIZONTAL);
+        pad(body, wide() ? 24 : 16, 10);
+        scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        if (main && meter.prefs.getBoolean("awake", true)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        keepScreen = main && meter.prefs.getBoolean("dim", false);
+        return body;
+    }
+
+    void item(LinearLayout parent, String title, String detail, Runnable action) {
+        LinearLayout content = stack();
+        pad(content, 14, 13);
+        content.setBackground(shape(PANEL, LINE, 11));
+        content.setMinimumHeight(dp(50));
+        content.addView(text(title, 16, WHITE, true));
+        if (!detail.isEmpty()) add(content, text(detail, 13, MUTED, false), 5);
+        if (action != null) {
+            content.setFocusable(true);
+            content.setOnClickListener(view -> action.run());
+        }
+        add(parent, content, 8);
+    }
+
+    void showMeter() {
+        LinearLayout main = screen("Taxi Meter", "meter");
+        JSONObject profile = meter.trip == null ? meter.preset() : meter.trip.preset;
+        LinearLayout head = row();
+        TextView name = text(profile.optString("name"), 15, WHITE, true);
+        head.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+        signal = text("", 13, MUTED, true);
+        signal.setOnClickListener(v -> gpsSettings());
+        head.addView(signal);
+        add(main, head, 0);
+
+        LinearLayout arrangement = wide() ? row() : stack();
+        arrangement.setGravity(Gravity.TOP);
+        add(main, arrangement, 12);
+
+        LinearLayout display = stack();
+        pad(display, 15, 13);
+        display.setBackground(shape(SCREEN, LINE, 17));
+        LinearLayout controls = stack();
+        if (wide()) {
+            arrangement.addView(display, new LinearLayout.LayoutParams(0, -2, 3));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 2);
+            lp.leftMargin = dp(14);
+            arrangement.addView(controls, lp);
+        } else {
+            add(arrangement, display, 0);
+            add(arrangement, controls, 12);
+        }
+
+        LinearLayout titleLine = row();
+        TextView total = text("TOTAL FARE", 12, MUTED, true);
+        total.setLetterSpacing(.12f);
+        titleLine.addView(total, new LinearLayout.LayoutParams(0, -2, 1));
+        status = text("", 12, accent, true);
+        titleLine.addView(status);
+        add(display, titleLine, 0);
+
+        LinearLayout amount = row();
+        amount.addView(text(profile.optString("currency"), 26, accent, true));
+        fare = new LedView(this, accent, 6);
+        amount.addView(fare, new LinearLayout.LayoutParams(0, dp(wide() ? 122 : 104), 1));
+        add(display, amount, 6);
+        breakdown = text("", 12, MUTED, false);
+        add(display, breakdown, 3);
+
+        LinearLayout smaller = row();
+        rate = addReadout(smaller, "Tariff", 2, () -> { if (canEdit()) setup.tariffPicker(); });
+        extra = addReadout(smaller, "Extras", 5, () -> editTrip(this::showExtras));
+        add(display, smaller, 12);
+
+        boolean hired = meter.trip != null && meter.trip.state().equals("hired");
+        String primary = meter.trip == null ? "Start hire" : hired ? "Stop meter" : "Resume hire";
+        add(controls, button(locked ? "Controls locked" : primary, !locked, () -> {
+            if (!canEdit()) return;
+            if (hired) stopHire(); else beginHire();
+        }), 0);
+        if (meter.trip != null) {
+            LinearLayout actions = row();
+            weight(actions, button("Discount", false, () -> editTrip(this::discount)), 0);
+            weight(actions, button("Tip", false, () -> editTrip(() -> amountDialog("Tip", meter.trip.data.optDouble("tip", 0), 100000, amountValue -> {
+                Meter.put(meter.trip.data, "tip", amountValue);
+                meter.event("Tip updated");
+                showMeter();
+            }))), 7);
+            weight(actions, button("Extras", false, () -> editTrip(this::showExtras)), 7);
+            add(controls, actions, 7);
+            add(controls, button("Finish & save hire", false, () -> editTrip(this::confirmFinish)), 7);
+        } else {
+            add(controls, button("Hire history", false, records::history), 7);
+        }
+        metrics = text("", 13, MUTED, false);
+        add(controls, metrics, 11);
+        updateReading();
+    }
+
+    private LedView addReadout(LinearLayout parent, String name, int digits, Runnable action) {
+        LinearLayout block = stack();
+        pad(block, 10, 7);
+        block.setBackground(shape(PANEL, LINE, 9));
+        TextView label = text(name, 12, WHITE, true);
+        block.addView(label);
+        LedView readout = new LedView(this, accent, digits);
+        block.addView(readout, new LinearLayout.LayoutParams(-1, dp(wide() ? 41 : 35)));
+        block.setFocusable(true);
+        block.setContentDescription(name + " settings");
+        block.setOnClickListener(v -> action.run());
+        weight(parent, block, parent.getChildCount() == 0 ? 0 : 8);
+        return readout;
+    }
+
+    private final Runnable refresh = new Runnable() {
+        @Override public void run() {
+            if (page.equals("meter")) updateReading();
+            if (keepScreen && SystemClock.elapsedRealtime() - touchAt > 30000) brightness(.13f);
+            handler.postDelayed(this, 500);
+        }
+    };
+
+    private void updateReading() {
+        Meter.Trip trip = meter.trip;
+        boolean hiring = trip != null && trip.state().equals("hired");
+        String nextStatus = trip == null ? "●  FOR HIRE" : hiring ? "●  HIRED" : "●  STOPPED";
+        if (!nextStatus.contentEquals(status.getText())) {
+            status.setText(nextStatus);
+            LinearLayout controls = (LinearLayout) metrics.getParent();
+            if (controls != null && controls.getChildCount() > 0) {
+                TextView primary = (TextView) controls.getChildAt(0);
+                String label = locked ? "Controls locked" : trip == null ? "Start hire" : hiring ? "Stop meter" : "Resume hire";
+                if (!label.contentEquals(primary.getText())) {
+                    showMeter();
+                    return;
+                }
+            }
+        }
+        TripService service = TripService.active;
+        signal.setText(service == null ? TripService.available(this) ? "GPS ready" : "GPS off" : service.signal());
+        signal.setTextColor(service != null && service.fixed() ? GREEN : MUTED);
+        int index = (trip == null ? meter.manual : trip.data.optInt("tariff")) + 1;
+        long amount = trip == null ? 0 : trip.total();
+        long extrasAmount = trip == null ? 0 : trip.extras();
+        fare.show(Meter.digits(amount), "Total fare " + money(amount));
+        extra.show(Meter.digits(extrasAmount), "Extras " + money(extrasAmount));
+        rate.show(Integer.toString(index), "Tariff " + index);
+        breakdown.setText(trip == null ? "Ready for the next hire" : "Metered " + money(trip.fare())
+                + (trip.discount() > 0 ? "   −" + money(trip.discount()) : "")
+                + (trip.tax() > 0 ? "   Tax " + money(trip.tax()) : "")
+                + (trip.tip() > 0 ? "   Tip " + money(trip.tip()) : ""));
+        JSONObject profile = trip == null ? meter.preset() : trip.preset;
+        JSONObject tariff = trip == null ? profile.optJSONArray("tariffs").optJSONObject(meter.manual) : trip.currentRate();
+        if (trip == null) metrics.setText(tariff.optString("name") + "  ·  Flag drop " + money(Meter.cents(tariff.optDouble("flag"))));
+        else {
+            long seconds = (long) trip.data.optDouble("seconds", 0);
+            metrics.setText(distance(trip) + "   ·   " + String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60)
+                    + "   ·   " + tariff.optString("name"));
+        }
+    }
+
+    static String distance(Meter.Trip trip) {
+        String units = trip.preset.optString("units");
+        double divisor = units.equals("mi") ? 1609.344 : units.equals("km") ? 1000 : units.equals("yd") ? .9144 : 1;
+        return String.format(Locale.US, units.matches("yd|m") ? "%.0f %s" : "%.2f %s", trip.data.optDouble("meters", 0) / divisor, units);
+    }
+
+    private void brightness(float value) {
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        if (params.screenBrightness != value) {
+            params.screenBrightness = value;
+            getWindow().setAttributes(params);
+        }
+    }
+
+    private boolean canEdit() {
+        if (!locked) return true;
+        toast("Unlock the meter to use its controls.");
+        return false;
+    }
+
+    private void editTrip(Runnable action) {
+        if (!canEdit()) return;
+        if (meter.trip == null) { toast("Start a hire first."); return; }
+        action.run();
+    }
+
+    private void beginHire() {
+        int fallback = meter.manual;
+        JSONObject profile = meter.trip == null ? meter.preset() : meter.trip.preset;
+        boolean auto = meter.trip == null ? meter.prefs.getBoolean("automatic", false) : meter.trip.data.optBoolean("automatic");
+        android.location.Location fix = auto ? TripService.recentFix(this, meter.prefs.getInt("accuracy", 25)) : null;
+        int index = meter.trip != null ? meter.trip.data.optInt("tariff")
+                : auto ? Meter.automaticRate(profile, fallback, ZonedDateTime.now(),
+                        fix == null ? null : fix.getLatitude(), fix == null ? null : fix.getLongitude()) : fallback;
+        boolean timeOnly = !auto && profile.optJSONArray("tariffs").optJSONObject(index).optString("mode").equals("time");
+        if (!timeOnly && !TripService.available(this)) {
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                    && !meter.prefs.getBoolean("askedGps", false)) {
+                meter.prefs.edit().putBoolean("askedGps", true).apply();
+                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 201);
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle("Precise GPS unavailable")
+                    .setMessage("Enable location and grant precise access for distance metering. In distance-or-waiting mode, metered increments begin after a GPS fix.")
+                    .setNegativeButton("Cancel", null)
+                    .setNeutralButton("GPS settings", (d, w) -> gpsSettings())
+                    .setPositiveButton("Continue", (d, w) -> startServiceForHire(profile, index, fallback, auto)).show();
+            return;
+        }
+        startServiceForHire(profile, index, fallback, auto);
+    }
+
+    private void startServiceForHire(JSONObject profile, int index, int fallback, boolean automatic) {
+        boolean resume = meter.trip != null;
+        if (resume) Meter.put(meter.trip.data, "state", "hired");
+        else meter.trip = Meter.Trip.start(profile, index, fallback, automatic, System.currentTimeMillis());
+        meter.event(resume ? "Hire resumed" : "Hire started");
+        try {
+            startForegroundService(new Intent(this, TripService.class));
+            speak(resume ? "Hire resumed" : "Hire started");
+        } catch (RuntimeException e) {
+            Meter.put(meter.trip.data, "state", "stopped");
+            meter.event("Android could not start the meter");
+            toast("Android could not start the meter.");
+        }
+        showMeter();
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == 201) beginHire();
+    }
+
+    private void stopHire() {
+        if (meter.trip == null || !meter.trip.state().equals("hired")) return;
+        if (TripService.active != null) TripService.active.tallyTime();
+        Meter.put(meter.trip.data, "state", "stopped");
+        stopService(new Intent(this, TripService.class));
+        meter.event("Meter stopped");
+        speak("Meter stopped. Total " + money(meter.trip.total()));
+        showMeter();
+    }
+
+    private void confirmFinish() {
+        new AlertDialog.Builder(this).setTitle("Finish this hire?")
+                .setPositiveButton("Finish hire", (dialog, which) -> {
+                    stopHire();
+                    Meter.Trip completed = meter.trip;
+                    meter.finish();
+                    if (!meter.prefs.getBoolean("lastTariff", true)) { meter.manual = 0; meter.save(); }
+                    records.receipt(completed);
+                }).setNegativeButton("Keep hire", null).show();
+    }
+
+    private void showExtras() {
+        LinearLayout list = screen("Extras", "extras");
+        JSONArray items = meter.trip.preset.optJSONArray("extras");
+        if (items.length() == 0) add(list, text("No extras in this preset.", 15, MUTED, false), 8);
+        for (int i = 0; i < items.length(); i++) {
+            final int index = i;
+            JSONObject item = items.optJSONObject(i);
+            LinearLayout tile = stack();
+            pad(tile, 12, 10);
+            tile.setBackground(shape(PANEL, LINE, 11));
+            add(tile, text(item.optString("name"), 16, WHITE, true), 0);
+            String unit = item.optBoolean("percent") ? item.optDouble("value") + "% of fare" : money(Meter.cents(item.optDouble("value"))) + " each";
+            add(tile, text(unit + "   ·   " + money(meter.trip.extra(i)), 13, MUTED, false), 5);
+            LinearLayout counter = row();
+            TextView minus = button("−", false, () -> changeExtra(index, -1));
+            minus.setContentDescription("Remove " + item.optString("name"));
+            weight(counter, minus, 0);
+            TextView count = text(Integer.toString(meter.trip.quantity(i)), 18, WHITE, true);
+            count.setGravity(Gravity.CENTER);
+            weight(counter, count, 7);
+            TextView plus = button("+", false, () -> changeExtra(index, 1));
+            plus.setContentDescription("Add " + item.optString("name"));
+            weight(counter, plus, 7);
+            add(tile, counter, 8);
+            add(list, tile, 8);
+        }
+    }
+
+    private void changeExtra(int index, int delta) {
+        boolean percent = meter.trip.preset.optJSONArray("extras").optJSONObject(index).optBoolean("percent");
+        int count = Math.max(0, Math.min(percent ? 1 : 99, meter.trip.quantity(index) + delta));
+        Meter.put(meter.trip.data.optJSONObject("extras"), Integer.toString(index), count);
+        meter.checkpoint();
+        int position = scroll.getScrollY();
+        showExtras();
+        ScrollView updated = scroll;
+        updated.post(() -> updated.scrollTo(0, position));
+    }
+
+    private void discount() {
+        String[] choices = {"Student · 5%", "Senior · 10%", "Loyalty · " + money(50), "Custom amount", "Custom percent", "No discount"};
+        new AlertDialog.Builder(this).setTitle("Discount").setItems(choices, (d, item) -> {
+            switch (item) {
+                case 0 -> applyDiscount(5, true);
+                case 1 -> applyDiscount(10, true);
+                case 2 -> applyDiscount(.50, false);
+                case 3 -> amountDialog("Discount amount", 0, 100000, value -> applyDiscount(value, false));
+                case 4 -> amountDialog("Discount percent", 0, 100, value -> applyDiscount(value, true));
+                default -> applyDiscount(0, false);
+            }
+        }).show();
+    }
+
+    private void applyDiscount(double amount, boolean percentage) {
+        Meter.put(meter.trip.data, "discount", amount);
+        Meter.put(meter.trip.data, "discountPercent", percentage);
+        meter.event("Discount updated");
+        showMeter();
+    }
+
+    void amountDialog(String label, double initial, double max, java.util.function.DoubleConsumer action) {
+        LinearLayout box = stack();
+        pad(box, 18, 10);
+        EditText input = field(box, label, Double.toString(initial), InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(label).setView(box)
+                .setNegativeButton("Cancel", null).setPositiveButton("Apply", null).create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                double value = Meter.number(Meter.object("amount", input.getText().toString()), "amount", 0, max);
+                action.accept(value);
+                dialog.dismiss();
+            } catch (IllegalArgumentException error) { input.setError(error.getMessage()); }
+        }));
+        dialog.show();
+    }
+
+    EditText field(LinearLayout form, String name, String initial, int type) {
+        add(form, text(name, 13, MUTED, true), 12);
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(type);
+        input.setText(initial);
+        input.setTextSize(16);
+        input.setContentDescription(name);
+        add(form, input, 1);
+        return input;
+    }
+
+    void gpsSettings() {
+        String[] entries = {"Android location settings", "Taxi Meter permissions", "Maximum fix uncertainty (" + meter.prefs.getInt("accuracy", 25) + " m)"};
+        new AlertDialog.Builder(this).setTitle("GPS and calibration").setItems(entries, (d, item) -> {
+            if (item == 0) startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+            if (item == 1) startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName())));
+            if (item == 2) amountDialog("Maximum uncertainty in meters (5–100)", meter.prefs.getInt("accuracy", 25), 100, value -> {
+                if (value < 5) throw new IllegalArgumentException("Enter at least 5 meters.");
+                meter.prefs.edit().putInt("accuracy", (int) value).apply();
+                meter.event("GPS accuracy filter updated");
+            });
+        }).show();
+    }
+
+    private void showMenu() {
+        String[] entries = {"Settings & presets", "Hire history", "Totals", "Event log", "Export hire logs", "Backup", "Restore", "GPS settings", "Lock meter controls", "About Taxi Meter"};
+        new AlertDialog.Builder(this).setTitle("Taxi Meter").setItems(entries, (d, item) -> {
+            switch (item) {
+                case 0 -> setup.open();
+                case 1 -> records.history();
+                case 2 -> records.totals();
+                case 3 -> records.events();
+                case 4 -> records.exportLogs();
+                case 5 -> records.backup();
+                case 6 -> records.restore();
+                case 7 -> gpsSettings();
+                case 8 -> { locked = true; showMeter(); }
+                case 9 -> new AlertDialog.Builder(this).setTitle("Taxi Meter 1.0")
+                        .setMessage("Configure your own tariffs, track hires and share itemized receipts. The included city presets contain sample rates.")
+                        .setPositiveButton("Close", null).show();
+            }
+        }).show();
+    }
+
+    void speak(String message) {
+        if (!meter.prefs.getBoolean("speech", false)) return;
+        if (speechReady) { speech.speak(message, TextToSpeech.QUEUE_FLUSH, null, "meter"); return; }
+        if (speech == null) speech = new TextToSpeech(this, statusCode -> {
+            speechReady = statusCode == TextToSpeech.SUCCESS;
+            if (speechReady) speak(message);
+        });
+    }
+
+    void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result == RESULT_OK && data != null && data.getData() != null) records.handleFile(request, data.getData());
+    }
+}
