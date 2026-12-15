@@ -42,6 +42,12 @@ To change the meter display, open **Menu → Settings & presets → LED color**.
 
 Turn on **Menu → Settings & presets → Dashboard mode** for side-by-side fare and extras displays, elapsed trip time, distance, and tariff. **Hire** starts a trip, **Stop** pauses it, and **Vacant** confirms finishing and saving it. Turn Dashboard mode off to return to the standard meter.
 
+## Phone bookings
+
+When a customer calls, open **Bookings → Add booking** on the Android meter. Enter the customer's name and pickup address, and add a callback number or destination if available. Leave the pickup time at **ASAP** or tap it to schedule a date and time.
+
+The queue lists calls in the order they were entered. **Open next pickup** selects the oldest call whose pickup is due. A future booking keeps its place in call order and becomes eligible when its scheduled time arrives. Open a booking to call back, get directions, edit it, or remove it after pickup or cancellation. The pickup queue is stored on that device.
+
 ## Set rates and extras
 
 A preset can contain up to ten tariffs. A tariff can charge by distance or waiting time, by distance plus time, or by time alone. The trip's starting tariff sets the flag drop, included distance, minimum fare, increment, and tax. Later tariff changes affect additional metered charges. Discounts apply to the fare and extras, then tax applies to the discounted amount, and tips are added last.

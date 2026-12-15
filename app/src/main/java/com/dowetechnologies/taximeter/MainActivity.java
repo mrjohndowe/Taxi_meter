@@ -25,6 +25,7 @@ public final class MainActivity extends Activity {
     Meter meter;
     Setup setup;
     Records records;
+    private Bookings bookings;
     int accent;
     private LinearLayout root, body;
     private ScrollView scroll;
@@ -337,7 +338,10 @@ public final class MainActivity extends Activity {
 
     private void addHireActions(LinearLayout controls) {
         if (!meterHasTrip) {
-            add(controls, button("Hire history", false, records::history), 7);
+            LinearLayout actions = row();
+            weight(actions, button("Hire history", false, records::history), 0);
+            weight(actions, button("Bookings", false, this::showBookings), 7);
+            add(controls, actions, 7);
             return;
         }
         LinearLayout actions = row();
@@ -372,6 +376,7 @@ public final class MainActivity extends Activity {
         @Override public void run() {
             if (page.equals("meter")) updateReading();
             if (page.equals("dispatch")) refreshDispatch();
+            if (page.equals("bookings")) bookings.refresh();
             if (keepScreen && SystemClock.elapsedRealtime() - touchAt > 30000) brightness(.13f);
             handler.postDelayed(this, 500);
         }
@@ -617,7 +622,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        String[] entries = {"Settings & presets", "Hire history", "Totals", "Event log", "Export hire logs", "Backup", "Restore", "GPS settings", "Lock meter controls", "About Taxi Meter", "Dispatch sharing"};
+        String[] entries = {"Settings & presets", "Hire history", "Totals", "Event log", "Export hire logs", "Backup", "Restore", "GPS settings", "Lock meter controls", "About Taxi Meter", "Dispatch sharing", "Bookings"};
         new AlertDialog.Builder(this).setTitle("Taxi Meter").setItems(entries, (d, item) -> {
             switch (item) {
                 case 0 -> setup.open();
@@ -633,8 +638,16 @@ public final class MainActivity extends Activity {
                         .setMessage("Configure your own tariffs, track hires and share itemized receipts. The included city presets contain sample rates.")
                         .setPositiveButton("Close", null).show();
                 case 10 -> showDispatch();
+                case 11 -> showBookings();
             }
         }).show();
+    }
+
+    private void showBookings() {
+        if (!canEdit()) return;
+        try { if (bookings == null) bookings = new Bookings(this); }
+        catch (IllegalStateException error) { toast(error.getMessage()); return; }
+        bookings.open();
     }
 
     private String versionTitle() {
