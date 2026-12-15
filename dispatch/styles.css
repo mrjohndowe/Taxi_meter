@@ -75,6 +75,10 @@ dialog::backdrop { background: #080d11bf; }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
 #pair-result label, #pair-result .dialog-actions { margin-top: 14px; }
 .error { color: #ff9a92; }
+.account-action { margin: 14px 0; }
+#account-setup .dialog-actions { justify-content: flex-start; }
+#booking-deliveries { list-style: none; padding: 0; }
+#booking-deliveries li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 #trip-time-help { font-size: 14px; }
 #driver-key-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
 .driver-key-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; }

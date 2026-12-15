@@ -4,6 +4,11 @@ const labels = { available: "Available", on_hire: "On hire", offline: "Offline" 
 const markerColors = { available: "#3cdbac", on_hire: "#ffc66e" };
 const connection = el("login");
 let project = null;
+let account = null;
+let driverRegistrationAttempt = null;
+let removingBooking = null;
+let bookingPage = 0;
+let bookingListRequest = 0;
 let session = null;
 let renewal = null;
 let timer = null;
@@ -30,14 +35,16 @@ function node(tag, className, text) {
   return element;
 }
 
-function projectSettings(form) {
-  const url = new URL(String(form.get("url")).trim());
-  const key = String(form.get("key")).trim();
+function projectSettings() {
+  const projectUrl = document.querySelector('meta[name="dispatch-supabase-url"]').content;
+  const key = document.querySelector('meta[name="dispatch-supabase-publishable-key"]').content;
+  if (!projectUrl || !key) throw new Error("Dispatch has not been configured. Contact the site administrator.");
+  const url = new URL(projectUrl);
   if (url.protocol !== "https:" || !/^[a-z0-9-]+\.supabase\.co$/.test(url.hostname)
       || url.username || url.password || url.port || url.pathname !== "/" || url.search || url.hash) {
     throw new Error("Enter the HTTPS URL of your hosted Supabase project.");
   }
-  if (!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) {
+  if (!/^sb_publishable_[A-Za-z0-9_-]{12,200}$/.test(key)) {
     throw new Error("Enter the project’s publishable key.");
   }
   return { url: url.origin, key };
@@ -90,47 +97,160 @@ function records() {
   return "/rest/v1/dispatch_drivers?select=id,name,vehicle,status,latitude,longitude,accuracy_m,updated_at&order=name.asc";
 }
 
-connection.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const button = event.submitter;
-  button.disabled = true;
-  message(el("login-error"), "");
+async function openSession(config, auth) {
+  session = readSession(auth);
+  project = config;
   try {
-    const form = new FormData(connection);
-    const config = projectSettings(form);
-    const auth = await request(config, "/auth/v1/token?grant_type=password", {
-      method: "POST", body: { email: form.get("email").trim(), password: form.get("password") },
-    });
-    session = readSession(auth);
-    project = config;
-    connection.elements.password.value = "";
-    try { localStorage.setItem("taximeter-dispatch-project", JSON.stringify(config)); } catch { /* Optional convenience. */ }
-    el("connect").hidden = true;
-    el("sign-out").hidden = false;
-    el("sync").textContent = "Loading driver locations…";
+    await refreshAccount();
+  } catch (error) {
+    signOut();
+    throw error;
+  }
+}
+
+async function refreshAccount() {
+  const config = project;
+  const profile = await authorized("/rest/v1/rpc/dispatch_account", { method: "POST", body: {} });
+  if (project !== config) return;
+  account = profile;
+  el("connect").hidden = true;
+  el("sign-out").hidden = false;
+  el("account-setup").hidden = Boolean(account.role);
+  el("driver-account").hidden = account.role !== "driver";
+  if (account.role === "driver") {
+    el("driver-company").textContent = account.company ? account.driver + " · " + account.company : "Your dispatcher can restore access to their fleet.";
+  }
+  if (account.role === "dispatcher") {
+    el("fleet-company").textContent = account.company;
     showDispatchPage();
     initializeMap();
     refresh();
+  }
+}
+
+const register = el("register-account");
+el("open-register").addEventListener("click", () => {
+  register.reset();
+  register.elements.email.value = connection.elements.email.value;
+  message(el("register-error"), "");
+  el("register-dialog").showModal();
+});
+
+register.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  event.submitter.disabled = true;
+  message(el("register-error"), "");
+  try {
+    const config = projectSettings();
+    const email = register.elements.email.value.trim();
+    const auth = await request(config, "/auth/v1/signup", { method: "POST", body: { email, password: register.elements.password.value } });
+    if (auth?.access_token) await openSession(config, auth);
+    else {
+      connection.elements.email.value = email;
+      message(el("login-notice"), "Check your email to confirm your account, then sign in.");
+    }
+    register.reset();
+    el("register-dialog").close();
   } catch (error) {
-    message(el("login-error"), error.message);
+    message(el("register-error"), error.message);
   } finally {
-    button.disabled = false;
+    event.submitter.disabled = false;
   }
 });
 
-try {
-  const saved = JSON.parse(localStorage.getItem("taximeter-dispatch-project"));
-  if (saved) {
-    connection.elements.url.value = saved.url;
-    connection.elements.key.value = saved.key;
+const confirmation = new URLSearchParams(location.hash.slice(1));
+if (confirmation.has("access_token") || confirmation.has("error_code")) {
+  history.replaceState(null, "", location.pathname + location.search);
+  message(el("login-notice"), confirmation.has("error_code")
+    ? "The confirmation link could not be used. Request a new one by registering again."
+    : "Email confirmed. Sign in to set up your account.");
+}
+
+connection.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  event.submitter.disabled = true;
+  message(el("login-error"), "");
+  message(el("login-notice"), "");
+  try {
+    const config = projectSettings();
+    const auth = await request(config, "/auth/v1/token?grant_type=password", {
+      method: "POST", body: { email: connection.elements.email.value.trim(), password: connection.elements.password.value },
+    });
+    connection.elements.password.value = "";
+    await openSession(config, auth);
+  } catch (error) {
+    message(el("login-error"), error.message);
+  } finally {
+    event.submitter.disabled = false;
   }
-} catch { /* A connection can still be entered manually. */ }
+});
+
+function selectRegistration(role) {
+  el("register-company").hidden = role !== "dispatcher";
+  el("register-driver").hidden = role !== "driver";
+  message(el("setup-error"), "");
+}
+el("choose-dispatcher").addEventListener("click", () => selectRegistration("dispatcher"));
+el("choose-driver").addEventListener("click", () => selectRegistration("driver"));
+
+el("register-company").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  event.submitter.disabled = true;
+  message(el("setup-error"), "");
+  try {
+    const name = new FormData(event.currentTarget).get("company").trim();
+    if (!name) throw new Error("Enter a company name.");
+    await authorized("/rest/v1/rpc/register_dispatch_company", { method: "POST", body: { p_name: name } });
+    await refreshAccount();
+  } catch (error) {
+    if (project) message(el("setup-error"), error.message);
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
+
+el("register-driver").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  event.submitter.disabled = true;
+  message(el("setup-error"), "");
+  const config = project;
+  try {
+    const fields = new FormData(event.currentTarget);
+    const body = { p_invite: fields.get("invite").trim().toLowerCase(),
+      p_name: fields.get("name").trim(), p_vehicle: fields.get("vehicle").trim() };
+    if (!body.p_name) throw new Error("Enter your driver name.");
+    if (!driverRegistrationAttempt) driverRegistrationAttempt = newDriverToken();
+    await authorized("/rest/v1/rpc/register_dispatch_driver", { method: "POST", body: { ...body, p_token: driverRegistrationAttempt } });
+    const token = driverRegistrationAttempt;
+    if (project !== config) return;
+    await refreshAccount();
+    if (project !== config) return;
+    driverRegistrationAttempt = null;
+    showPairCode(config, token);
+  } catch (error) {
+    if (project === config) message(el("setup-error"), error.message);
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
 
 function signOut(reason = "") {
   if (timer) clearTimeout(timer);
   session = null;
   renewal = null;
   project = null;
+  account = null;
+  driverRegistrationAttempt = null;
+  removingBooking = null;
+  bookingPage = 0;
+  bookingListRequest++;
+  el("newer-bookings").hidden = true;
+  el("older-bookings").hidden = true;
+  selectRegistration(null);
+  el("register-company").reset();
+  el("register-driver").reset();
+  el("account-setup").hidden = true;
+  el("driver-account").hidden = true;
   roster = [];
   bookingAttempt = null;
   bookingForm.reset();
@@ -158,7 +278,7 @@ el("sign-out").addEventListener("click", () => {
 });
 
 function showDispatchPage() {
-  if (!project) return;
+  if (account?.role !== "dispatcher") return;
   const keys = location.hash === "#driver-keys";
   el("dashboard").hidden = keys;
   el("driver-keys").hidden = !keys;
@@ -173,6 +293,38 @@ function showDispatchPage() {
 window.addEventListener("hashchange", showDispatchPage);
 el("open-driver-keys").addEventListener("click", () => { location.hash = "driver-keys"; });
 el("back-to-fleet").addEventListener("click", () => { location.hash = ""; });
+
+el("open-company-invite").addEventListener("click", () => {
+  el("company-invite-value").value = "";
+  el("company-invite-result").hidden = true;
+  message(el("company-invite-error"), "");
+  el("company-invite-dialog").showModal();
+});
+
+el("company-invite-dialog").addEventListener("close", () => {
+  el("company-invite-value").value = "";
+  el("company-invite-result").hidden = true;
+});
+
+el("company-invite-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  event.submitter.disabled = true;
+  const config = project;
+  message(el("company-invite-error"), "");
+  try {
+    const invite = newDriverToken(16);
+    await authorized("/rest/v1/rpc/set_dispatch_company_invite", { method: "POST", body: { p_invite: invite } });
+    if (project !== config) return;
+    if (!el("company-invite-dialog").open) el("company-invite-dialog").showModal();
+    el("company-invite-value").value = invite;
+    el("company-invite-result").hidden = false;
+    el("company-invite-value").select();
+  } catch (error) {
+    if (project === config) message(el("company-invite-error"), error.message);
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
 
 async function refreshDriverKeys() {
   if (el("driver-keys").hidden) return;
@@ -274,20 +426,63 @@ async function refresh() {
 }
 
 async function refreshBookings(config) {
+  const requestId = ++bookingListRequest;
   try {
-    const rows = await authorized("/rest/v1/dispatch_bookings?select=driver_id,pickup_at,arrive_by,created_at,delivered_at&order=created_at.desc&limit=10");
-    if (project !== config) return;
-    el("booking-deliveries").replaceChildren(...rows.map((booking) => {
+    const rows = await authorized(`/rest/v1/dispatch_bookings?select=id,driver_id,customer,pickup_at,arrive_by,created_at,delivered_at&order=created_at.desc,id.desc&limit=11&offset=${bookingPage * 10}`);
+    if (project !== config || requestId !== bookingListRequest) return;
+    if (!rows.length && bookingPage > 0) {
+      bookingPage--;
+      refreshBookings(config);
+      return;
+    }
+    el("newer-bookings").hidden = bookingPage === 0;
+    el("older-bookings").hidden = rows.length <= 10;
+    el("booking-deliveries").replaceChildren(...rows.slice(0, 10).map((booking) => {
       const driver = roster.find((entry) => entry.id === booking.driver_id);
       const time = new Date(booking.pickup_at).toLocaleString();
       const arrival = booking.arrive_by ? ` · Arrive by ${new Date(booking.arrive_by).toLocaleString()}` : "";
-      return node("li", "", `${driver?.name ?? "Driver"} · ${time}${arrival} · ${booking.delivered_at ? "Delivered to phone" : "Waiting for driver"}`);
+      const entry = node("li", "");
+      entry.append(node("span", "", `${booking.customer} · ${driver?.name ?? "Driver"} · ${time}${arrival} · ${booking.delivered_at ? "Delivered to phone" : "Waiting for driver"}`));
+      const remove = node("button", "button secondary", "Remove");
+      remove.setAttribute("aria-label", `Remove booking for ${booking.customer}`);
+      remove.addEventListener("click", () => {
+        removingBooking = booking;
+        el("remove-booking-message").textContent = booking.delivered_at
+          ? `Remove the booking for ${booking.customer} from dispatch? Ask the driver to cancel the copy on their phone.`
+          : `Remove the booking for ${booking.customer} from dispatch and stop pending delivery?`;
+        message(el("remove-booking-error"), "");
+        el("remove-booking-dialog").showModal();
+      });
+      entry.append(remove);
+      return entry;
     }));
     message(el("booking-status"), rows.length ? "" : "No bookings sent yet.");
   } catch {
-    if (project === config) message(el("booking-status"), "Booking status is unavailable. Check the dispatch database setup and connection.");
+    if (project === config && requestId === bookingListRequest) message(el("booking-status"), "Booking status is unavailable. Check the dispatch database setup and connection.");
   }
 }
+
+el("newer-bookings").addEventListener("click", () => { bookingPage = Math.max(0, bookingPage - 1); refreshBookings(project); });
+el("older-bookings").addEventListener("click", () => { bookingPage++; refreshBookings(project); });
+
+el("remove-booking-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!removingBooking) return;
+  const config = project;
+  const booking = removingBooking;
+  event.submitter.disabled = true;
+  try {
+    await authorized(`/rest/v1/dispatch_bookings?id=eq.${encodeURIComponent(booking.id)}`, { method: "DELETE" });
+    if (project !== config) return;
+    removingBooking = null;
+    el("remove-booking-dialog").close();
+    refreshBookings(config);
+  } catch (error) {
+    if (project === config) message(el("remove-booking-error"), error.message);
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
 
 el("new-booking").addEventListener("click", () => {
   const driver = bookingForm.elements.driver;
@@ -368,6 +563,7 @@ bookingForm.addEventListener("submit", async (event) => {
     bookingAttempt = null;
     bookingForm.reset();
     el("booking-dialog").close();
+    bookingPage = 0;
     refreshBookings(config);
   } catch (error) {
     if (project === config) message(el("booking-error"), error.message);
@@ -504,8 +700,8 @@ function openAddDriver() {
 el("add-driver").addEventListener("click", openAddDriver);
 el("add-driver-from-keys").addEventListener("click", openAddDriver);
 
-function newDriverToken() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(32)), (part) => part.toString(16).padStart(2, "0")).join("");
+function newDriverToken(bytes = 32) {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (part) => part.toString(16).padStart(2, "0")).join("");
 }
 
 function showPairCode(config, token) {

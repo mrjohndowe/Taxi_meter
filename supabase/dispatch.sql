@@ -19,6 +19,102 @@ create index if not exists dispatch_drivers_owner_idx on public.dispatch_drivers
 alter table public.dispatch_drivers alter column token_hash drop not null;
 alter table public.dispatch_drivers add column if not exists key_updated_at timestamptz;
 
+create table if not exists public.dispatch_companies (
+    owner_id uuid primary key references auth.users(id) on delete cascade,
+    name text not null check (char_length(btrim(name)) between 1 and 100),
+    invite_hash bytea unique
+);
+create table if not exists public.dispatch_driver_accounts (
+    user_id uuid primary key references auth.users(id) on delete cascade,
+    driver_id uuid unique references public.dispatch_drivers(id) on delete set null,
+    registered_at timestamptz not null default now()
+);
+alter table public.dispatch_companies enable row level security;
+alter table public.dispatch_driver_accounts enable row level security;
+revoke all on public.dispatch_companies, public.dispatch_driver_accounts from public, anon, authenticated;
+
+create or replace function public.dispatch_account()
+returns jsonb language sql stable security definer set search_path = '' as $$
+    select jsonb_build_object(
+        'role', case when a.user_id is not null then 'driver' when owned.owner_id is not null then 'dispatcher' else null end,
+        'company', coalesce(owned.name, joined.name), 'driver', d.name
+    )
+    from (select auth.uid() as user_id) caller
+    left join public.dispatch_companies owned on owned.owner_id = caller.user_id
+    left join public.dispatch_driver_accounts a on a.user_id = caller.user_id
+    left join public.dispatch_drivers d on d.id = a.driver_id
+    left join public.dispatch_companies joined on joined.owner_id = d.owner_id;
+$$;
+
+create or replace function public.register_dispatch_company(p_name text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+    caller uuid := auth.uid();
+begin
+    perform id from auth.users where id = caller for update;
+    if not found or exists (select 1 from public.dispatch_driver_accounts where user_id = caller) then
+        raise exception 'This account cannot register a dispatch company.' using errcode = '42501';
+    end if;
+    insert into public.dispatch_companies(owner_id, name) values (caller, btrim(p_name))
+    on conflict (owner_id) do nothing;
+end;
+$$;
+
+create or replace function public.set_dispatch_company_invite(p_invite text)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+    if p_invite is null or p_invite !~ '^[0-9a-f]{32}$' then
+        raise exception 'Invalid company invite.' using errcode = '22023';
+    end if;
+    update public.dispatch_companies set invite_hash = extensions.digest(p_invite, 'sha256') where owner_id = auth.uid();
+    if not found then
+        raise exception 'Register a dispatch company first.' using errcode = '42501';
+    end if;
+end;
+$$;
+
+create or replace function public.register_dispatch_driver(p_invite text, p_name text, p_vehicle text, p_token text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+    caller uuid := auth.uid();
+    company_owner uuid;
+    new_driver uuid;
+    pairing_hash bytea;
+begin
+    if p_invite is null or p_invite !~ '^[0-9a-f]{32}$' or p_token is null or p_token !~ '^[0-9a-f]{64}$' then
+        raise exception 'Enter a valid company invite.' using errcode = '22023';
+    end if;
+    pairing_hash := extensions.digest(p_token, 'sha256');
+    perform id from auth.users where id = caller for update;
+    if not found or exists (select 1 from public.dispatch_companies where owner_id = caller)
+        or exists (select 1 from public.dispatch_drivers where owner_id = caller) then
+        raise exception 'This account cannot register as a driver.' using errcode = '42501';
+    end if;
+    if exists (select 1 from public.dispatch_driver_accounts where user_id = caller) then
+        if exists (
+            select 1 from public.dispatch_driver_accounts a join public.dispatch_drivers d on d.id = a.driver_id
+            where a.user_id = caller and d.token_hash = pairing_hash and d.key_updated_at = a.registered_at
+        ) then
+            return;
+        end if;
+        raise exception 'A dispatcher must issue any replacement key.' using errcode = '42501';
+    end if;
+    select owner_id into company_owner from public.dispatch_companies
+        where invite_hash = extensions.digest(p_invite, 'sha256') for share;
+    if not found then
+        raise exception 'Company invite is invalid or expired.' using errcode = '22023';
+    end if;
+    insert into public.dispatch_drivers(owner_id, name, vehicle, token_hash, key_updated_at)
+    values (company_owner, btrim(p_name), btrim(p_vehicle), pairing_hash, now()) returning id into new_driver;
+    insert into public.dispatch_driver_accounts(user_id, driver_id) values (caller, new_driver);
+end;
+$$;
+
+revoke all on function public.dispatch_account(), public.register_dispatch_company(text),
+    public.set_dispatch_company_invite(text), public.register_dispatch_driver(text,text,text,text) from public, anon, authenticated;
+grant execute on function public.dispatch_account(), public.register_dispatch_company(text),
+    public.set_dispatch_company_invite(text), public.register_dispatch_driver(text,text,text,text) to authenticated;
+
 alter table public.dispatch_drivers enable row level security;
 revoke all on public.dispatch_drivers from public, anon, authenticated;
 grant select (id, name, vehicle, status, latitude, longitude, accuracy_m, updated_at)
@@ -42,7 +138,7 @@ declare
     driver_id uuid;
     owner uuid := auth.uid();
 begin
-    if owner is null then
+    if owner is null or not exists (select 1 from public.dispatch_companies where owner_id = owner) then
         raise exception 'Sign in as a dispatcher.' using errcode = '42501';
     end if;
     if p_token is null or p_token !~ '^[0-9a-f]{64}$' then
@@ -134,8 +230,13 @@ create index if not exists dispatch_bookings_driver_idx on public.dispatch_booki
 alter table public.dispatch_bookings enable row level security;
 revoke all on public.dispatch_bookings from public, anon, authenticated;
 grant select on public.dispatch_bookings to authenticated;
+grant delete on public.dispatch_bookings to authenticated;
 drop policy if exists dispatch_read_own_bookings on public.dispatch_bookings;
 create policy dispatch_read_own_bookings on public.dispatch_bookings for select to authenticated using (
+    exists (select 1 from public.dispatch_drivers d where d.id = driver_id)
+);
+drop policy if exists dispatch_remove_own_bookings on public.dispatch_bookings;
+create policy dispatch_remove_own_bookings on public.dispatch_bookings for delete to authenticated using (
     exists (select 1 from public.dispatch_drivers d where d.id = driver_id)
 );
 

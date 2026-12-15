@@ -31,6 +31,30 @@ jobs:
           persist-credentials: false
       - name: Configure Pages
         uses: actions/configure-pages@v6
+      - name: Configure dispatch connection
+        env:
+          PROJECT_URL: ${{ secrets.DISPATCH_SUPABASE_URL }}
+          PUBLISHABLE_KEY: ${{ secrets.DISPATCH_SUPABASE_PUBLISHABLE_KEY }}
+        shell: python
+        run: |
+          from html import escape
+          import os
+          import re
+          from pathlib import Path
+
+          url = os.environ["PROJECT_URL"].strip().rstrip("/")
+          key = os.environ["PUBLISHABLE_KEY"].strip()
+          if not re.fullmatch(r"https://[a-z0-9-]+\.supabase\.co", url) or not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]{12,200}", key):
+              raise SystemExit("Set the DISPATCH_SUPABASE_URL and DISPATCH_SUPABASE_PUBLISHABLE_KEY Actions secrets.")
+
+          target = Path("dispatch/index.html")
+          page = target.read_text(encoding="utf-8")
+          for name, value in {"dispatch-supabase-url": url, "dispatch-supabase-publishable-key": key}.items():
+              placeholder = f'<meta name="{name}" content="">'
+              if page.count(placeholder) != 1:
+                  raise SystemExit(f"Missing or duplicate dispatch configuration field {name}.")
+              page = page.replace(placeholder, f'<meta name="{name}" content="{escape(value, quote=True)}">')
+          target.write_text(page, encoding="utf-8")
       - name: Upload dispatch site
         uses: actions/upload-pages-artifact@v5
         with:
