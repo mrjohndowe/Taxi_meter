@@ -1,16 +1,17 @@
 name: Build Taxi Meter
 
-on: push
-workflow_dispatch:
-  inputs:
-    version_name:
-      description: 'Version name (e.g., 1.2.3)'
-      required: false
-      default: ''
-    version_code:
-      description: 'Version code (integer, e.g., 123)'
-      required: false
-      default: ''
+on: 
+  push:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version name (e.g., 1.2.3)'
+        required: false
+        default: ''
+      version_code:
+        description: 'Version code (integer, e.g., 123)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
