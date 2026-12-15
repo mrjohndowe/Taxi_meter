@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "revyl-cli-auth-bypass",
+  "cli_version": "v0.3.10",
+  "files": {
+    "SKILL.md": "b95faee43268f4ecf484420247dcd5f9aee49ca52b617eea936f17d50ea8227d",
+    "agents/openai.yaml": "f5b74614491e807ea765b7e7a596091b3a6ed5dc79a88f05d5a06b6e1f7d2570",
+    "references/android.md": "5b06dae5691728700fcb086708ecd75a1e4a6ea648b1b2f941774429309c4114",
+    "references/expo.md": "bdefb1f985939924d2d17878e0b47b8bd30f6ba7e57c7b8d3cca9aaf7371659c",
+    "references/flutter.md": "5389df065c19163cb1b115b3c4f6bba9e42b20140040f990d71c2f24d5873b47",
+    "references/ios.md": "8fd89231a01052e39a065dab18270b1e11799f38e5a44d52282c55f9eaff91b7",
+    "references/react-native.md": "586a771da4f3b47d2ba4de7a932bdccd5ce405ff2bd8250c02d44d62583a84f3",
+    "references/web.md": "078cadc3f51c91e343aa1b98094d50ebaaaa1643395a204d93ccf8e4a65867f3"
+  }
+}
