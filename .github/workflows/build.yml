@@ -4,6 +4,7 @@ on: push
 
 permissions:
   contents: read
+  workflow_dispatch:
 
 jobs:
   build:
