@@ -38,7 +38,7 @@ The Pages dashboard shows available drivers and drivers on a hire. It refreshes 
 1. In **GitHub → Settings → Pages**, select **GitHub Actions** as the source. Push the dispatch files to `main` or run **Deploy Dispatch Dashboard** from Actions. The expected project URL is [Taxi Meter Dispatch](https://mrjohndowe.github.io/Taxi_meter/).
 2. In your Supabase project, run [dispatch.sql](supabase/dispatch.sql) in the SQL Editor. Add a dispatcher account under **Authentication → Users**. If only administrators should add accounts, disable public signup in the project's authentication settings.
 3. On the dispatch dashboard, sign in with that account using the Supabase project URL and its `sb_publishable_…` key. Select **Add driver** and privately share the pairing code with the driver. Each dispatcher account manages its own roster.
-4. On Android, open **Menu → Dispatch sharing**, paste the code, grant precise location, and select **Start sharing**. Allow notifications for booking alerts. Sharing continues between hires until the driver selects **Stop sharing**. Removing a driver from the dashboard revokes that driver's pairing code.
+4. On Android, paste the code under **Dispatch sharing**. Select **Start bookings only**, or select **Start GPS and bookings** and allow precise location to share a live position. Allow notifications for booking alerts. The meter’s dispatch icon turns blue when the paired booking inbox responds. Use **Stop dispatch connection** when going off duty.
 5. On the site, select **Send booking**, choose a paired driver, and enter the pickup date, time, address, and estimated drive time. The time uses the dispatcher's device time zone. With sharing on and both devices online, the booking normally appears in the driver's pickup queue within a few seconds. A queued booking waits for the driver to reconnect. The dashboard shows **Delivered** after Taxi Meter saves and acknowledges it. Pickup reminders follow the same schedule as manually entered bookings.
 
 Dispatch stores the most recent driver location and booking details. The dashboard requires dispatcher sign-in. Drivers can receive only bookings addressed to their paired driver ID.
@@ -48,6 +48,8 @@ For an existing dispatch installation, rerun [dispatch.sql](supabase/dispatch.sq
 On the dispatch form, enter both times to calculate **Estimated trip drive** in minutes. Changing either time then shifts the other by that trip duration. You can also enter one time and the duration to calculate the missing time. **Driver’s estimated drive to pickup** sets the driver’s leave-by reminder.
 
 Open **Driver keys** from the fleet map to issue, rotate, or revoke keys for your drivers. Supabase stores key hashes. Copy a new pairing code before closing it, then send it privately to the driver. Rotating or revoking a key disconnects the old phone and keeps the driver's profile and bookings. Rerun [dispatch.sql](supabase/dispatch.sql) to enable key management on an existing project.
+
+Install Taxi Meter v1.4.2 or later for bookings-only reception and the dispatch connection indicator. Rerun [dispatch.sql](supabase/dispatch.sql) to enable pairing verification for the indicator. **Delivered to phone** means the phone has saved and acknowledged the booking.
 
 ## Run a hire
 
@@ -61,6 +63,8 @@ To change the meter display, open **Menu → Settings & presets → LED color**.
 Turn on **Menu → Settings & presets → Dashboard mode** for side-by-side fare and extras displays, elapsed trip time, distance, and tariff. **Hire** starts a trip, **Stop** pauses it, and **Vacant** confirms finishing and saving it. Turn Dashboard mode off to return to the standard meter.
 
 Turn on **Menu → Settings & presets → Force landscape** to lock Taxi Meter to landscape. The landscape meter hides the Android system bars and uses compact meter keys. In Dashboard mode, the keys and shortcuts sit beside the fare display. Swipe inward from the edge to show the bars. Turn **Meter key sounds** off in the same settings screen to mute the key beeps.
+
+Turn on **Meter panel layout** for the optional landscape display with rate and extras above the meter keys and total fare below. Open **Company profile** to set the name shown on the meter and add the address, phone number, and logo to the receipt screen, shared PDFs, and printed receipts.
 
 ## Phone bookings
 

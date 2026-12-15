@@ -35,7 +35,8 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private TextView status, signal, metrics, breakdown;
     private TextView elapsed, distanceReadout, dashboardTariff;
-    private TextView dispatchStatus, dispatchToggle;
+    private TextView dispatchStatus, dispatchToggle, bookingToggle;
+    private ImageButton dispatchIndicator;
     private LedView fare, rate, extra;
     private boolean meterHasTrip, meterHiring;
     private boolean locked, speechReady, keepScreen;
@@ -262,6 +263,20 @@ public final class MainActivity extends Activity {
         TextView heading = text(title, landscapeMeter() ? 17 : main ? 23 : 21, WHITE, true);
         if (!main) heading.setPadding(dp(14), 0, 0, 0);
         bar.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        dispatchIndicator = null;
+        if (main) {
+            dispatchIndicator = new ImageButton(this);
+            dispatchIndicator.setImageResource(R.drawable.ic_dispatch);
+            dispatchIndicator.setBackground(shape(SCREEN, LINE, 6));
+            dispatchIndicator.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            dispatchIndicator.setSoundEffectsEnabled(false);
+            dispatchIndicator.setOnClickListener(view -> {
+                if (canEdit()) { playKeySound(false); showDispatch(); }
+            });
+            LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(dp(48), dp(48));
+            icon.rightMargin = dp(6);
+            bar.addView(dispatchIndicator, icon);
+        }
         if (main) bar.addView(button(locked ? "Unlock" : "Menu", false, () -> {
             if (locked) { locked = false; showMeter(); }
             else showMenu();
@@ -296,7 +311,8 @@ public final class MainActivity extends Activity {
     }
 
     void showMeter() {
-        LinearLayout main = screen("Taxi Meter", "meter");
+        String company = meter.prefs.getString(Company.NAME, "");
+        LinearLayout main = screen(company.isEmpty() ? "Taxi Meter" : company, "meter");
         JSONObject profile = meter.trip == null ? meter.preset() : meter.trip.preset;
         String override = Meter.normalizeLedColor(meter.prefs.getString(Meter.LED_COLOR_PREF, ""));
         int ledColor = override == null ? accent : Color.parseColor(override);
@@ -311,6 +327,11 @@ public final class MainActivity extends Activity {
 
         meterHasTrip = meter.trip != null;
         meterHiring = meterHasTrip && meter.trip.state().equals("hired");
+        if (landscapeMeter() && meter.prefs.getBoolean(Meter.PANEL_PREF, false)) {
+            showMeterPanel(main, profile.optString("currency"), ledColor);
+            updateReading();
+            return;
+        }
         if (meter.prefs.getBoolean(Meter.DASHBOARD_PREF, false)) {
             showDashboard(main, profile.optString("currency"), ledColor);
             updateReading();
@@ -376,6 +397,53 @@ public final class MainActivity extends Activity {
         updateReading();
     }
 
+    private void showMeterPanel(LinearLayout main, String currency, int color) {
+        root.setBackgroundColor(Color.BLACK);
+        LinearLayout panel = stack();
+        pad(panel, 9, 4);
+        panel.setBackground(shape(SCREEN, LINE, 8));
+        add(main, panel, 4);
+
+        LinearLayout details = row();
+        rate = addReadout(details, "Rate", 2, 38, color, this::chooseTariff);
+        extra = addReadout(details, "Extras " + currency, 5, 38, color, () -> editTrip(this::showExtras));
+        add(panel, details, 0);
+
+        LinearLayout controls = row();
+        addTripControls(controls);
+        weight(controls, button(meterHasTrip ? "Extras" : "Bookings", false,
+                meterHasTrip ? () -> editTrip(this::showExtras) : this::showBookings), 7);
+        weight(controls, button("Receipts", false, records::history), 7);
+        add(panel, controls, 3);
+
+        LinearLayout readings = row();
+        LinearLayout total = row();
+        total.addView(text(currency, 24, color, true));
+        fare = new LedView(this, color, 6);
+        total.addView(fare, new LinearLayout.LayoutParams(0, dp(70), 1));
+        LinearLayout farePanel = stack();
+        farePanel.addView(text("TOTAL FARE", 12, MUTED, true));
+        add(farePanel, total, 2);
+        readings.addView(farePanel, new LinearLayout.LayoutParams(0, -2, 3));
+        LinearLayout trip = stack();
+        pad(trip, 7, 3);
+        status = text("", 12, color, true);
+        elapsed = text("", 14, WHITE, true);
+        distanceReadout = text("", 14, WHITE, true);
+        dashboardTariff = null;
+        trip.addView(status);
+        add(trip, text("TRIP TIME", 10, MUTED, true), 4);
+        add(trip, elapsed, 2);
+        add(trip, text("DISTANCE", 10, MUTED, true), 4);
+        add(trip, distanceReadout, 2);
+        readings.addView(trip, new LinearLayout.LayoutParams(0, -2, 2));
+        add(panel, readings, 4);
+        breakdown = text("", 11, MUTED, false);
+        metrics = text("", 11, MUTED, false);
+        add(panel, breakdown, 2);
+        add(panel, metrics, 2);
+    }
+
     private void showDashboard(LinearLayout main, String currency, int color) {
         boolean compact = landscapeMeter();
         LinearLayout readingsPanel = main;
@@ -413,12 +481,7 @@ public final class MainActivity extends Activity {
         add(readingsPanel, readings, 8);
 
         LinearLayout controls = row();
-        addDashboardControl(controls, "Vacant", !meterHasTrip, meterHasTrip, () -> editTrip(this::confirmFinish));
-        addDashboardControl(controls, meterHiring ? "Hired" : meterHasTrip ? "Resume" : "Hire", meterHiring, !meterHiring, () -> {
-            if (canEdit()) beginHire();
-        });
-        addDashboardControl(controls, meterHasTrip && !meterHiring ? "Stopped" : "Stop",
-                meterHasTrip && !meterHiring, meterHiring, () -> editTrip(this::stopHire));
+        addTripControls(controls);
         add(controlsPanel, controls, compact ? 0 : 10);
         addHireActions(controlsPanel);
         if (compact) {
@@ -434,6 +497,15 @@ public final class MainActivity extends Activity {
         add(readingsPanel, breakdown, 8);
         metrics = text("", 13, MUTED, false);
         add(readingsPanel, metrics, 4);
+    }
+
+    private void addTripControls(LinearLayout controls) {
+        addDashboardControl(controls, "Vacant", !meterHasTrip, meterHasTrip, () -> editTrip(this::confirmFinish));
+        addDashboardControl(controls, meterHiring ? "Hired" : meterHasTrip ? "Resume" : "Hire", meterHiring, !meterHiring, () -> {
+            if (canEdit()) beginHire();
+        });
+        addDashboardControl(controls, meterHasTrip && !meterHiring ? "Stopped" : "Stop",
+                meterHasTrip && !meterHiring, meterHiring, () -> editTrip(this::stopHire));
     }
 
     private TextView addDashboardReading(LinearLayout parent, String label, Runnable action) {
@@ -519,6 +591,13 @@ public final class MainActivity extends Activity {
         }
         String nextStatus = trip == null ? "●  FOR HIRE" : hiring ? "●  HIRED" : "●  STOPPED";
         if (!nextStatus.contentEquals(status.getText())) status.setText(nextStatus);
+        boolean connected = DispatchSharingService.connected();
+        String connection = connected ? "Dispatch connected" : "Dispatch disconnected";
+        if (!connection.equals(dispatchIndicator.getContentDescription())) {
+            dispatchIndicator.setColorFilter(connected ? 0xff52ddff : MUTED);
+            dispatchIndicator.setContentDescription(connection);
+            dispatchIndicator.setTooltipText(connection);
+        }
         TripService service = TripService.active;
         signal.setText(service == null ? TripService.available(this) ? "GPS ready" : "GPS off" : service.signal());
         signal.setTextColor(service != null && service.fixed() ? GREEN : MUTED);
@@ -538,7 +617,7 @@ public final class MainActivity extends Activity {
         if (elapsed != null) {
             elapsed.setText(String.format(Locale.US, "%02d:%02d:%02d", elapsedSeconds / 3600, elapsedSeconds / 60 % 60, elapsedSeconds % 60));
             distanceReadout.setText(trip == null ? distance(0, profile.optString("units")) : distance(trip));
-            dashboardTariff.setText(Integer.toString(index));
+            if (dashboardTariff != null) dashboardTariff.setText(Integer.toString(index));
         }
         if (trip == null) metrics.setText(tariff.optString("name") + "  ·  Flag drop " + money(Meter.cents(tariff.optDouble("flag"))));
         else {
@@ -623,7 +702,7 @@ public final class MainActivity extends Activity {
         if (request == 201) beginHire();
         if (request == BookingReminder.NOTIFICATION_REQUEST) BookingReminder.scheduleAll(this);
         if (request == 202) {
-            if (TripService.available(this)) startDispatch();
+            if (TripService.available(this)) startDispatch(false);
             else toast("Turn on precise location and GPS to start sharing.");
         }
     }
@@ -788,17 +867,19 @@ public final class MainActivity extends Activity {
     private void showDispatch() {
         LinearLayout list = screen("Dispatch sharing", "dispatch");
         boolean paired = meter.prefs.contains(DispatchSharingService.CONFIG_KEY);
-        add(list, text("Share live GPS with your dispatcher while you are on duty. Taxi Meter can keep sharing while the screen is off.", 15, MUTED, false), 5);
+        add(list, text("Receive website bookings on duty, with optional live GPS sharing. The connection can stay active with the screen off.", 15, MUTED, false), 5);
         dispatchStatus = text("", 15, WHITE, true);
         add(list, dispatchStatus, 16);
         if (paired) {
-            dispatchToggle = button("Start sharing", true, () -> {
+            dispatchToggle = button("Start GPS and bookings", true, () -> {
                 if (DispatchSharingService.active != null) {
                     stopService(new Intent(this, DispatchSharingService.class));
-                } else startDispatch();
+                } else startDispatch(false);
             });
             add(list, dispatchToggle, 14);
-        } else dispatchToggle = null;
+            bookingToggle = button("Start bookings only", false, () -> startDispatch(true));
+            add(list, bookingToggle, 8);
+        } else dispatchToggle = bookingToggle = null;
         add(list, button(paired ? "Replace pairing code" : "Paste pairing code", false, this::pairDispatch), 8);
         if (paired) add(list, button("Forget pairing", false, () -> {
             if (DispatchSharingService.active != null) { toast("Stop sharing first."); return; }
@@ -810,8 +891,13 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshDispatch() {
-        if (dispatchToggle != null) dispatchToggle.setText(DispatchSharingService.active == null ? "Start sharing" : "Stop sharing");
-        dispatchStatus.setText(dispatchToggle == null ? "Pair with your dispatcher" : DispatchSharingService.status);
+        if (dispatchToggle != null) {
+            boolean running = DispatchSharingService.active != null;
+            dispatchToggle.setText(running ? "Stop dispatch connection" : "Start GPS and bookings");
+            bookingToggle.setVisibility(running ? View.GONE : View.VISIBLE);
+        }
+        dispatchStatus.setText(dispatchToggle == null ? "Pair with your dispatcher"
+                : DispatchSharingService.status + "\n" + DispatchSharingService.bookingStatus);
     }
 
     private void pairDispatch() {
@@ -834,23 +920,24 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
-    private void startDispatch() {
+    private void startDispatch(boolean bookingsOnly) {
         if (!meter.prefs.contains(DispatchSharingService.CONFIG_KEY) || DispatchSharingService.active != null) return;
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+        if (!bookingsOnly && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 202);
             return;
         }
-        if (!TripService.available(this)) { toast("Turn on GPS to start sharing."); return; }
+        if (!bookingsOnly && !TripService.available(this)) { toast("Turn on GPS to start sharing."); return; }
         try {
             DispatchSharingService.status = "Starting location sharing…";
-            startForegroundService(new Intent(this, DispatchSharingService.class));
+            startForegroundService(new Intent(this, DispatchSharingService.class)
+                    .putExtra(DispatchSharingService.BOOKINGS_ONLY, bookingsOnly));
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                     && !meter.prefs.getBoolean("askedPickupNotification", false)) {
                 meter.prefs.edit().putBoolean("askedPickupNotification", true).apply();
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, BookingReminder.NOTIFICATION_REQUEST);
             }
         } catch (RuntimeException error) {
-            DispatchSharingService.status = "Android could not start location sharing.";
+            DispatchSharingService.status = "Android could not start the dispatch connection.";
         }
     }
 
@@ -867,6 +954,9 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (result == RESULT_OK && data != null && data.getData() != null) records.handleFile(request, data.getData());
+        if (result == RESULT_OK && data != null && data.getData() != null) {
+            if (request == Company.LOGO_REQUEST) setup.saveCompanyLogo(data.getData());
+            else records.handleFile(request, data.getData());
+        }
     }
 }

@@ -4,8 +4,10 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.net.Uri;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.InputFilter;
 import android.text.TextWatcher;
 import android.view.View;
 import android.widget.*;
@@ -28,6 +30,7 @@ final class Setup {
     final MainActivity app;
     final Meter meter;
     private boolean unlocked;
+    private ImageView companyLogo;
 
     Setup(MainActivity app) { this.app = app; meter = app.meter; }
 
@@ -42,6 +45,8 @@ final class Setup {
         String ledColor = meter.prefs.getString(Meter.LED_COLOR_PREF, "");
         app.item(list, "LED color", ledColor.isEmpty() ? "Use the meter preset color" : ledColor, this::chooseLedColor);
         toggle(list, "Dashboard mode", "Show fare and extras side by side with trip readings and controls", Meter.DASHBOARD_PREF, false, false);
+        toggle(list, "Meter panel layout", "Use the full-width LED meter panel in landscape", Meter.PANEL_PREF, false, false);
+        app.item(list, "Company profile", "Company name, address, phone number and receipt logo", this::companyProfile);
         toggle(list, "Force landscape", "Keep Taxi Meter in landscape", Meter.LANDSCAPE_PREF, false, false);
         toggle(list, "Meter key sounds", "Play short beeps when you tap the meter controls", Meter.SOUND_PREF, true, false);
         app.item(list, "Custom preset wizard", "Edit rates, schedules, geofences and extras", this::editProfile);
@@ -118,6 +123,55 @@ final class Setup {
             settings();
         }));
         dialog.show();
+    }
+
+    private void companyProfile() {
+        if (!allowed()) return;
+        LinearLayout list = app.screen("Company profile", "company");
+        EditText name = app.field(list, "Company name", meter.prefs.getString(Company.NAME, ""), TEXT);
+        name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(100)});
+        EditText address = app.field(list, "Company address", meter.prefs.getString(Company.ADDRESS, ""), TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        address.setFilters(new InputFilter[]{new InputFilter.LengthFilter(300)});
+        EditText phone = app.field(list, "Company phone number", meter.prefs.getString(Company.PHONE, ""), InputType.TYPE_CLASS_PHONE);
+        phone.setFilters(new InputFilter[]{new InputFilter.LengthFilter(50)});
+        app.add(list, app.button("Save company details", true, () -> {
+            meter.prefs.edit().putString(Company.NAME, name.getText().toString().trim())
+                    .putString(Company.ADDRESS, address.getText().toString().trim())
+                    .putString(Company.PHONE, phone.getText().toString().trim()).apply();
+            app.toast("Company details saved.");
+        }), 12);
+        companyLogo = new ImageView(app);
+        companyLogo.setContentDescription("Company logo");
+        companyLogo.setScaleType(ImageView.ScaleType.FIT_START);
+        list.addView(companyLogo, new LinearLayout.LayoutParams(app.dp(140), app.dp(80)));
+        refreshCompanyLogo();
+        app.add(list, app.button("Choose company logo", false, () -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+            try { app.startActivityForResult(pick, Company.LOGO_REQUEST); }
+            catch (android.content.ActivityNotFoundException error) { app.toast("Android's file picker is unavailable."); }
+        }), 8);
+        app.add(list, app.button("Remove company logo", false, () -> {
+            meter.prefs.edit().remove(Company.LOGO).apply();
+            refreshCompanyLogo();
+        }), 6);
+    }
+
+    void saveCompanyLogo(Uri uri) {
+        if (!allowed()) return;
+        try {
+            String logo = Company.readLogo(app.getContentResolver(), uri);
+            meter.prefs.edit().putString(Company.LOGO, logo).apply();
+            if (companyLogo != null) refreshCompanyLogo();
+            app.toast("Company logo saved.");
+        } catch (IOException | RuntimeException error) {
+            app.toast("Could not read that image. Choose another logo.");
+        }
+    }
+
+    private void refreshCompanyLogo() {
+        var logo = Company.logo(meter.prefs);
+        companyLogo.setImageBitmap(logo);
+        companyLogo.setVisibility(logo == null ? View.GONE : View.VISIBLE);
     }
 
     private void toggle(LinearLayout list, String title, String detail, String key, boolean fallback, boolean changesFare) {

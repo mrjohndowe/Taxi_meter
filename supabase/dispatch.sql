@@ -181,10 +181,24 @@ returns void language sql security definer set search_path = '' as $$
         and b.id = any(p_ids) and b.delivered_at is null;
 $$;
 
+create or replace function public.dispatch_booking_inbox(p_token text)
+returns setof public.dispatch_bookings language plpgsql stable security definer set search_path = '' as $$
+begin
+    if p_token is null or p_token !~ '^[0-9a-f]{64}$' or not exists (
+        select 1 from public.dispatch_drivers d where d.token_hash = extensions.digest(p_token, 'sha256')
+    ) then
+        raise exception 'Driver pairing is invalid or revoked.' using errcode = '42501';
+    end if;
+    return query select * from public.pending_dispatch_bookings(p_token);
+end;
+$$;
+
 revoke all on function public.send_dispatch_booking(uuid,uuid,text,text,text,text,timestamptz,integer) from public, anon, authenticated;
 revoke all on function public.send_dispatch_booking(uuid,uuid,text,text,text,text,timestamptz,integer,timestamptz) from public, anon, authenticated;
 revoke all on function public.pending_dispatch_bookings(text) from public, anon, authenticated;
 revoke all on function public.ack_dispatch_bookings(text,uuid[]) from public, anon, authenticated;
+revoke all on function public.dispatch_booking_inbox(text) from public, anon, authenticated;
 grant execute on function public.send_dispatch_booking(uuid,uuid,text,text,text,text,timestamptz,integer) to authenticated;
 grant execute on function public.send_dispatch_booking(uuid,uuid,text,text,text,text,timestamptz,integer,timestamptz) to authenticated;
 grant execute on function public.pending_dispatch_bookings(text), public.ack_dispatch_bookings(text,uuid[]) to anon, authenticated;
+grant execute on function public.dispatch_booking_inbox(text) to anon, authenticated;

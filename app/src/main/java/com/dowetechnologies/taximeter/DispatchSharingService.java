@@ -21,6 +21,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 
 import java.io.IOException;
+import java.io.FileNotFoundException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
@@ -32,11 +33,14 @@ import javax.net.ssl.HttpsURLConnection;
 
 public final class DispatchSharingService extends Service implements LocationListener {
     static final String CONFIG_KEY = "dispatch_pairing";
+    static final String BOOKINGS_ONLY = "bookingsOnly";
     private static final long INTERVAL_MS = 10000;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
     private static final ExecutorService INBOX = Executors.newSingleThreadExecutor();
     static DispatchSharingService active;
     static String status = "Sharing off";
+    static String bookingStatus = "Booking reception off";
+    static boolean connected() { return active != null && active.bookingConnected; }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LocationManager manager;
@@ -45,8 +49,12 @@ public final class DispatchSharingService extends Service implements LocationLis
     private Pairing pairing;
     private boolean inFlight;
     private boolean sharing;
+    boolean bookingsOnly;
     private long nextReport;
     private boolean checkingBookings;
+    private boolean bookingConnected;
+
+    private static final class PairingRejected extends IOException { }
 
     static final class Pairing {
         final URI endpoint;
@@ -94,7 +102,9 @@ public final class DispatchSharingService extends Service implements LocationLis
                 }
                 int code = connection.getResponseCode();
                 if (code == 204) return "";
-                if (code != 200) throw new IOException("Dispatch request failed.");
+                if (code == 404) throw new FileNotFoundException("Dispatch endpoint unavailable.");
+                if (code == 401 || code == 403) throw new PairingRejected();
+                if (code != 200) throw new IOException("Dispatch request failed (HTTP " + code + ").");
                 try (InputStream response = connection.getInputStream()) {
                     return Records.read(response);
                 }
@@ -111,26 +121,34 @@ public final class DispatchSharingService extends Service implements LocationLis
         meter = Meter.get(this);
         try {
             pairing = new Pairing(meter.prefs.getString(CONFIG_KEY, ""));
-            if (!TripService.available(this)) throw new IllegalStateException("Precise GPS is unavailable.");
-            manager = getSystemService(LocationManager.class);
+            bookingsOnly = intent != null && intent.getBooleanExtra(BOOKINGS_ONLY, false);
+            if (!bookingsOnly && !TripService.available(this)) throw new IllegalStateException("Precise GPS is unavailable.");
             NotificationManager notifications = getSystemService(NotificationManager.class);
-            notifications.createNotificationChannel(new NotificationChannel("dispatch", "Dispatch location sharing", NotificationManager.IMPORTANCE_LOW));
+            notifications.createNotificationChannel(new NotificationChannel("dispatch", "Dispatch connection", NotificationManager.IMPORTANCE_LOW));
             Intent open = new Intent(this, MainActivity.class).putExtra("openDispatch", true)
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
             PendingIntent display = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             Notification notice = new Notification.Builder(this, "dispatch")
                     .setSmallIcon(R.drawable.ic_meter).setOngoing(true).setContentIntent(display)
-                    .setContentTitle("Taxi Meter dispatch sharing is on")
-                    .setContentText("Open Taxi Meter to stop sharing with dispatch.").build();
-            if (Build.VERSION.SDK_INT >= 29) startForeground(2, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-            else startForeground(2, notice);
-            manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, INTERVAL_MS, 0, this);
+                    .setContentTitle(bookingsOnly ? "Taxi Meter is receiving bookings" : "Taxi Meter dispatch sharing is on")
+                    .setContentText("Open Taxi Meter to manage the dispatch connection.").build();
+            if (Build.VERSION.SDK_INT >= 29) {
+                int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION;
+                if (bookingsOnly) type = Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0;
+                startForeground(2, notice, type);
+            } else startForeground(2, notice);
+            if (!bookingsOnly) {
+                manager = getSystemService(LocationManager.class);
+                manager.requestLocationUpdates(LocationManager.GPS_PROVIDER, INTERVAL_MS, 0, this);
+            }
             sharing = true;
             active = this;
-            status = "Waiting for a GPS fix";
+            status = bookingsOnly ? "GPS sharing off" : "Waiting for a GPS fix";
+            bookingStatus = "Connecting to booking inbox…";
             handler.post(ticker);
         } catch (RuntimeException error) {
-            status = "Could not start sharing. Check pairing and precise location.";
+            status = "Dispatch connection could not start.";
+            bookingStatus = "Check the pairing code and try again.";
             stopSelf();
         }
         return START_NOT_STICKY;
@@ -141,6 +159,10 @@ public final class DispatchSharingService extends Service implements LocationLis
             if (!sharing) return;
             checkBookings();
             long elapsed = SystemClock.elapsedRealtime();
+            if (bookingsOnly) {
+                handler.postDelayed(this, 2000);
+                return;
+            }
             if (fix == null || SystemClock.elapsedRealtimeNanos() - fix.getElapsedRealtimeNanos() > 25_000_000_000L) {
                 status = "Waiting for a GPS fix";
             } else if (!inFlight && elapsed >= nextReport) {
@@ -155,25 +177,61 @@ public final class DispatchSharingService extends Service implements LocationLis
         checkingBookings = true;
         INBOX.execute(() -> {
             try {
-                JSONArray incoming = new JSONArray(pairing.call("pending_dispatch_bookings", Meter.object("p_token", pairing.token)));
+                JSONObject request = Meter.object("p_token", pairing.token);
+                JSONArray incoming;
+                boolean verified;
+                try {
+                    incoming = new JSONArray(pairing.call("dispatch_booking_inbox", request));
+                    verified = true;
+                } catch (FileNotFoundException missingInbox) {
+                    incoming = new JSONArray(pairing.call("pending_dispatch_bookings", request));
+                    verified = incoming.length() > 0;
+                }
+                JSONArray batch = incoming;
+                boolean pairingVerified = verified;
                 handler.post(() -> {
                     if (!sharing) return;
+                    bookingConnected = pairingVerified;
                     JSONArray accepted;
-                    try { accepted = DispatchBookings.receive(this, incoming); }
+                    try { accepted = DispatchBookings.receive(this, batch); }
                     catch (IllegalStateException error) {
                         checkingBookings = false;
+                        bookingStatus = "The pickup queue could not be opened.";
                         android.util.Log.w("TaxiMeter", "Could not open the dispatch pickup queue");
                         return;
                     }
-                    if (accepted.length() == 0) { checkingBookings = false; return; }
+                    if (accepted.length() == 0) {
+                        if (batch.length() > 0) bookingStatus = "Could not save the pending booking. Retrying.";
+                        else bookingStatus = pairingVerified ? "Connected to the booking inbox"
+                                : "Checking for bookings. Update Supabase to verify this connection.";
+                        checkingBookings = false;
+                        return;
+                    }
                     INBOX.execute(() -> {
+                        String result = "Booking received and confirmed";
                         try { pairing.call("ack_dispatch_bookings", Meter.object("p_token", pairing.token, "p_ids", accepted)); }
-                        catch (IOException ignored) { /* An unacknowledged delivery will be retried. */ }
-                        finally { handler.post(() -> checkingBookings = false); }
+                        catch (IOException error) { result = "Booking saved. Retrying delivery confirmation."; }
+                        String updatedStatus = result;
+                        handler.post(() -> {
+                            checkingBookings = false;
+                            if (sharing) bookingStatus = updatedStatus;
+                        });
                     });
                 });
             } catch (IOException | JSONException error) {
-                handler.post(() -> checkingBookings = false);
+                handler.post(() -> {
+                    checkingBookings = false;
+                    if (!sharing) return;
+                    bookingConnected = false;
+                    if (error instanceof PairingRejected) {
+                        status = "Pairing revoked or invalid";
+                        stopSelf();
+                        return;
+                    }
+                    bookingStatus = error instanceof FileNotFoundException
+                            ? "Booking inbox unavailable. Ask dispatch to update Supabase."
+                            : "Booking inbox unreachable. Retrying.";
+                });
             }
         });
     }
@@ -221,10 +279,13 @@ public final class DispatchSharingService extends Service implements LocationLis
         if (sharing) {
             sharing = false;
             if (!status.equals("Pairing revoked or invalid")) status = "Sharing off";
-            WRITER.execute(() -> {
-                try { pairing.report("offline", null); }
-                catch (IOException ignored) { /* Dispatch expires the last fix if the phone is offline. */ }
-            });
+            bookingStatus = "Booking reception off";
+            if (!bookingsOnly) {
+                WRITER.execute(() -> {
+                    try { pairing.report("offline", null); }
+                    catch (IOException ignored) { /* Dispatch expires the last fix if the phone is offline. */ }
+                });
+            }
         }
         super.onDestroy();
     }

@@ -11,6 +11,7 @@ final class Meter {
     static final String DASHBOARD_PREF = "dashboardMode";
     static final String LANDSCAPE_PREF = "forceLandscape";
     static final String SOUND_PREF = "meterKeySounds";
+    static final String PANEL_PREF = "meterPanelLayout";
     static final String[] EXTRA_NAMES = {"Extra passenger", "Bag", "Toll", "Airport fee", "Station fee", "Card payment", "Check payment"};
     static final double[] EXTRA_DEFAULTS = {.20, .10, 1, 1.60, .50, 10, 1};
 

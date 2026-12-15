@@ -26,7 +26,9 @@
         <service android:name=".TripService" android:exported="false" android:foregroundServiceType="location|specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="A user-started hire needs to continue timing in time-only mode while the screen is off." />
         </service>
-        <service android:name=".DispatchSharingService" android:exported="false" android:foregroundServiceType="location" />
+        <service android:name=".DispatchSharingService" android:exported="false" android:foregroundServiceType="location|specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Drivers explicitly enable on-duty dispatch booking delivery with an ongoing notification, including while GPS sharing is off." />
+        </service>
         <provider android:name=".ExportProvider" android:authorities="${applicationId}.exports" android:exported="false" android:grantUriPermissions="true" />
     </application>
 </manifest>

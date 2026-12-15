@@ -73,6 +73,15 @@ final class Records {
 
     void receipt(Meter.Trip trip) {
         LinearLayout list = app.screen("Trip receipt", "receipt");
+        Bitmap logo = Company.logo(meter.prefs);
+        if (logo != null) {
+            android.widget.ImageView image = new android.widget.ImageView(app);
+            image.setImageBitmap(logo);
+            image.setScaleType(android.widget.ImageView.ScaleType.FIT_START);
+            image.setContentDescription("Company logo");
+            list.addView(image, new LinearLayout.LayoutParams(app.dp(150), app.dp(80)));
+        }
+        for (String line : Company.receiptLines(meter.prefs)) app.add(list, app.text(line, 15, MainActivity.WHITE, false), 5);
         app.item(list, money(trip, trip.total()), trip.preset.optString("name") + "  ·  " + formatDate(trip.data.optLong("started")), null);
         for (String line : lines(trip)) app.add(list, app.text(line, 15, MainActivity.WHITE, false), 8);
         app.add(list, app.button("Share receipt PDF", true, () -> {
@@ -112,7 +121,9 @@ final class Records {
     }
 
     private void writePdf(Meter.Trip trip, OutputStream output, int width, int height, List<PageRange> ranges) throws IOException {
-        List<String> body = lines(trip);
+        List<String> body = Company.receiptLines(meter.prefs);
+        body.addAll(lines(trip));
+        Bitmap logo = Company.logo(meter.prefs);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setTextSize(11);
         List<String> wrapped = new ArrayList<>();
@@ -136,8 +147,14 @@ final class Records {
                 Canvas canvas = page.getCanvas();
                 paint.setColor(0xff101317);
                 paint.setTypeface(Typeface.DEFAULT_BOLD);
-                paint.setTextSize(23);
+                paint.setTextSize(Math.min(23, (width - (logo == null ? 72 : 132)) / 9f));
                 canvas.drawText("Taxi Meter Receipt", 36, 56, paint);
+                if (logo != null) {
+                    float scale = 48f / Math.max(logo.getWidth(), logo.getHeight());
+                    float right = width - 36f;
+                    canvas.drawBitmap(logo, null,
+                            new RectF(right - logo.getWidth() * scale, 37, right, 37 + logo.getHeight() * scale), paint);
+                }
                 paint.setTypeface(Typeface.DEFAULT);
                 paint.setTextSize(11);
                 canvas.drawText(formatDate(trip.data.optLong("started")), 36, 78, paint);
@@ -151,6 +168,7 @@ final class Records {
             document.writeTo(output);
         } finally {
             document.close();
+            if (logo != null) logo.recycle();
         }
     }
 
@@ -287,8 +305,9 @@ final class Records {
     private String backupContent() throws JSONException {
         JSONObject options = Meter.object("accuracy", meter.prefs.getInt("accuracy", 25),
                 Meter.LED_COLOR_PREF, meter.prefs.getString(Meter.LED_COLOR_PREF, ""));
-        for (String key : new String[]{"automatic", "lastTariff", "awake", "dim", "speech", Meter.DASHBOARD_PREF, Meter.LANDSCAPE_PREF, Meter.SOUND_PREF})
+        for (String key : new String[]{"automatic", "lastTariff", "awake", "dim", "speech", Meter.DASHBOARD_PREF, Meter.LANDSCAPE_PREF, Meter.SOUND_PREF, Meter.PANEL_PREF})
             Meter.put(options, key, meter.prefs.getBoolean(key, key.equals("awake") || key.equals("lastTariff") || key.equals(Meter.SOUND_PREF)));
+        for (String key : Company.FIELDS) Meter.put(options, key, meter.prefs.getString(key, ""));
         return Meter.object("format", "taxi-meter-settings-v1", "presets", meter.presets,
                 "selected", meter.selected, "manual", meter.manual, "options", options).toString(2);
     }
@@ -313,8 +332,10 @@ final class Records {
                 .setNegativeButton("Cancel", null).setPositiveButton("Restore", (dialog, which) -> {
                     if (!app.setup.allowed() || meter.trip != null) return;
                     var edit = meter.prefs.edit().putInt("accuracy", accuracy);
-                    for (String key : new String[]{"automatic", "lastTariff", "awake", "dim", "speech", Meter.DASHBOARD_PREF, Meter.LANDSCAPE_PREF, Meter.SOUND_PREF})
+                    for (String key : new String[]{"automatic", "lastTariff", "awake", "dim", "speech", Meter.DASHBOARD_PREF, Meter.LANDSCAPE_PREF, Meter.SOUND_PREF, Meter.PANEL_PREF})
                         if (settings.has(key)) edit.putBoolean(key, settings.optBoolean(key));
+                    for (String key : Company.FIELDS)
+                        if (settings.has(key)) edit.putString(key, settings.optString(key));
                     if (settings.has(Meter.LED_COLOR_PREF)) edit.putString(Meter.LED_COLOR_PREF, ledColor);
                     edit.apply();
                     app.applyMeterOrientation();
