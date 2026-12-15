@@ -42,9 +42,13 @@ To change the meter display, open **Menu → Settings & presets → LED color**.
 
 Turn on **Menu → Settings & presets → Dashboard mode** for side-by-side fare and extras displays, elapsed trip time, distance, and tariff. **Hire** starts a trip, **Stop** pauses it, and **Vacant** confirms finishing and saving it. Turn Dashboard mode off to return to the standard meter.
 
+Turn on **Menu → Settings & presets → Force landscape** to lock Taxi Meter to landscape.
+
 ## Phone bookings
 
-When a customer calls, open **Bookings → Add booking** on the Android meter. Enter the customer's name and pickup address, and add a callback number or destination if available. Leave the pickup time at **ASAP** or tap it to schedule a date and time.
+When a customer calls, open **Bookings → Add booking** on the Android meter. Enter the customer's name, pickup address, pickup date and time, and your estimated drive time in minutes. Add a callback number or destination if available.
+
+Taxi Meter reminds the driver 30 minutes and 10 minutes before pickup and calculates a leave-by alert from the drive estimate. It combines alerts that fall at the same time. Reminders whose advance window already passed are skipped, but the leave-by alert can still fire immediately for a pending pickup. Use **Bookings → Reminder permissions** to enable notifications and precise timing. Android can delay reminders when precise timing is off.
 
 The queue lists calls in the order they were entered. **Open next pickup** selects the oldest call whose pickup is due. A future booking keeps its place in call order and becomes eligible when its scheduled time arrives. Open a booking to call back, get directions, edit it, or remove it after pickup or cancellation. The pickup queue is stored on that device.
 

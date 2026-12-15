@@ -5,7 +5,10 @@ import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 import android.text.InputType;
 import android.text.format.DateFormat;
 import android.widget.EditText;
@@ -23,9 +26,9 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
+import java.util.UUID;
 
 final class Bookings {
-    private static final String PREF = "pickupBookings";
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT);
     private final MainActivity app;
     private final JSONArray queue;
@@ -34,13 +37,28 @@ final class Bookings {
 
     Bookings(MainActivity app) {
         this.app = app;
-        try { queue = new JSONArray(app.meter.prefs.getString(PREF, "[]")); }
-        catch (JSONException error) { throw new IllegalStateException("Could not read the pickup queue.", error); }
+        queue = readQueue(app.meter.prefs);
+    }
+
+    static JSONArray readQueue(SharedPreferences preferences) {
+        try {
+            JSONArray queue = new JSONArray(preferences.getString(BookingReminder.BOOKING_PREF, "[]"));
+            boolean updated = false;
+            for (int i = 0; i < queue.length(); i++) {
+                JSONObject booking = queue.getJSONObject(i);
+                if (!booking.optString("id").isEmpty()) continue;
+                booking.put("id", UUID.randomUUID().toString());
+                updated = true;
+            }
+            if (updated) preferences.edit().putString(BookingReminder.BOOKING_PREF, queue.toString()).apply();
+            return queue;
+        } catch (JSONException error) { throw new IllegalStateException("Could not read the pickup queue.", error); }
     }
 
     void open() {
         LinearLayout screen = app.screen("Pickup bookings", "bookings");
         app.add(screen, app.button("Add booking", true, () -> edit(-1)), 0);
+        app.add(screen, app.button("Reminder permissions", false, this::reminderPermissions), 7);
         list = app.stack();
         app.add(screen, list, 8);
         render(System.currentTimeMillis());
@@ -89,11 +107,12 @@ final class Bookings {
         EditText pickup = app.field(form, "Pickup address", booking.optString("pickup"), text);
         EditText destination = app.field(form, "Destination (optional)", booking.optString("destination"), text);
         long[] scheduledAt = {booking.optLong("pickupAt")};
-        TextView scheduled = app.button(pickupLabel(scheduledAt[0]), false, () -> {});
+        TextView scheduled = app.button(scheduledAt[0] == 0 ? "Choose pickup date and time" : pickupLabel(scheduledAt[0]), false, () -> {});
         scheduled.setOnClickListener(view -> schedule(scheduledAt, (TextView) view));
-        scheduled.setContentDescription("Pickup time, " + pickupLabel(scheduledAt[0]));
+        scheduled.setContentDescription(scheduled.getText());
         app.add(form, scheduled, 12);
-        app.add(form, app.button("Set pickup to ASAP", false, () -> setPickupTime(scheduled, scheduledAt, 0)), 6);
+        EditText drive = app.field(form, "Estimated drive to pickup (minutes)", booking.has("driveMinutes")
+                ? booking.optString("driveMinutes") : "", InputType.TYPE_CLASS_NUMBER);
 
         ScrollView scroll = new ScrollView(app);
         scroll.addView(form);
@@ -104,13 +123,30 @@ final class Bookings {
             String address = pickup.getText().toString().trim();
             if (customer.isEmpty()) { name.setError("Enter the customer name."); return; }
             if (address.isEmpty()) { pickup.setError("Enter the pickup address."); return; }
+            if (scheduledAt[0] <= 0) { scheduled.setError("Select a pickup date and time."); return; }
+            int minutes;
+            try { minutes = Integer.parseInt(drive.getText().toString().trim()); }
+            catch (NumberFormatException error) { minutes = 0; }
+            if (minutes < 1 || minutes > 1440) { drive.setError("Enter an estimate from 1 to 1440 minutes."); return; }
+            String id = index < 0 ? UUID.randomUUID().toString() : booking.optString("id");
+            if (index >= 0 && (booking.optLong("pickupAt") != scheduledAt[0] || booking.optInt("driveMinutes") != minutes)) {
+                BookingReminder.cancel(app, id);
+            }
             JSONObject updated = Meter.object("name", customer, "phone", phone.getText().toString().trim(),
                     "pickup", address, "destination", destination.getText().toString().trim(),
-                    "pickupAt", scheduledAt[0], "receivedAt", booking.optLong("receivedAt", System.currentTimeMillis()));
+                    "pickupAt", scheduledAt[0], "driveMinutes", minutes, "id", id,
+                    "receivedAt", booking.optLong("receivedAt", System.currentTimeMillis()));
             try { queue.put(index < 0 ? queue.length() : index, updated); }
             catch (JSONException error) { throw new IllegalStateException(error); }
             save();
             dialog.dismiss();
+            BookingReminder.schedule(app, updated);
+            if (scheduledAt[0] > System.currentTimeMillis() && Build.VERSION.SDK_INT >= 33
+                    && app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                    && !app.meter.prefs.getBoolean("askedPickupNotification", false)) {
+                app.meter.prefs.edit().putBoolean("askedPickupNotification", true).apply();
+                app.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, BookingReminder.NOTIFICATION_REQUEST);
+            }
         }));
         dialog.show();
     }
@@ -131,6 +167,7 @@ final class Bookings {
 
     private void setPickupTime(TextView button, long[] scheduledAt, long millis) {
         scheduledAt[0] = millis;
+        button.setError(null);
         button.setText(pickupLabel(millis));
         button.setContentDescription("Pickup time, " + pickupLabel(millis));
     }
@@ -143,7 +180,8 @@ final class Bookings {
         LinearLayout detail = app.stack();
         app.pad(detail, 16, 8);
         app.add(detail, app.text(pickupLabel(booking.optLong("pickupAt")) + "\nPickup: " + pickup
-                + (destination.isEmpty() ? "" : "\nDestination: " + destination), 16, MainActivity.WHITE, false), 0);
+                + (destination.isEmpty() ? "" : "\nDestination: " + destination)
+                + (booking.optInt("driveMinutes") > 0 ? "\nLeave by: " + dateTime(BookingReminder.reminderAt(booking.optLong("pickupAt"), booking.optInt("driveMinutes"), "leave")) : ""), 16, MainActivity.WHITE, false), 0);
         if (!phone.isEmpty()) app.add(detail, app.button("Call " + phone, false,
                 () -> launch(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null)))), 8);
         app.add(detail, app.button("Directions to pickup", false,
@@ -164,13 +202,14 @@ final class Bookings {
     private void remove(int index, String title) {
         new AlertDialog.Builder(app).setTitle(title).setMessage("This removes the booking from the pickup queue.")
                 .setNegativeButton("Keep booking", null).setPositiveButton("Remove", (d, which) -> {
-                    queue.remove(index);
+                    JSONObject booking = (JSONObject) queue.remove(index);
                     save();
+                    BookingReminder.cancel(app, booking.optString("id"));
                 }).show();
     }
 
     private void save() {
-        app.meter.prefs.edit().putString(PREF, queue.toString()).apply();
+        app.meter.prefs.edit().putString(BookingReminder.BOOKING_PREF, queue.toString()).apply();
         render(System.currentTimeMillis());
     }
 
@@ -179,11 +218,25 @@ final class Bookings {
         catch (ActivityNotFoundException error) { app.toast("No app is available for this action."); }
     }
 
+    private void reminderPermissions() {
+        boolean notifications = BookingReminder.notificationsAllowed(app);
+        boolean exact = BookingReminder.exactAllowed(app);
+        new AlertDialog.Builder(app).setTitle("Pickup reminder permissions")
+                .setItems(new String[]{"Notifications · " + (notifications ? "On" : "Off"),
+                        "Precise timing · " + (exact ? "On" : "Off")}, (dialog, choice) -> {
+                    if (choice == 0) launch(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, app.getPackageName()));
+                    else if (Build.VERSION.SDK_INT >= 31) launch(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            Uri.fromParts("package", app.getPackageName(), null)));
+                    else app.toast("Precise timing is available.");
+                }).show();
+    }
+
     private static String pickupLabel(long millis) {
         return millis == 0 ? "Pickup ASAP" : "Pickup " + dateTime(millis);
     }
 
-    private static String dateTime(long millis) {
+    static String dateTime(long millis) {
         return DATE_TIME.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()));
     }
 }

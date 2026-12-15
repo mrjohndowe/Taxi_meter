@@ -42,6 +42,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         meter = Meter.get(this);
+        applyMeterOrientation();
         setup = new Setup(this);
         records = new Records(this);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -51,12 +52,15 @@ public final class MainActivity extends Activity {
             if (root != null) fitInsets(insets);
             return insets;
         });
-        if (getIntent().getBooleanExtra("openDispatch", false)) showDispatch(); else showMeter();
+        if (getIntent().getBooleanExtra("openBookings", false) && !locked) showBookings();
+        else if (getIntent().getBooleanExtra("openDispatch", false)) showDispatch(); else showMeter();
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (intent.getBooleanExtra("openDispatch", false)) showDispatch();
+        if (intent.getBooleanExtra("openBookings", false)) {
+            if (locked) showMeter(); else showBookings();
+        } else if (intent.getBooleanExtra("openDispatch", false)) showDispatch();
     }
 
     private void fitInsets(WindowInsets insets) {
@@ -67,7 +71,19 @@ public final class MainActivity extends Activity {
         }
     }
 
-    @Override protected void onResume() { super.onResume(); touchAt = SystemClock.elapsedRealtime(); handler.post(refresh); }
+    @Override protected void onResume() {
+        super.onResume();
+        touchAt = SystemClock.elapsedRealtime();
+        BookingReminder.scheduleAll(this);
+        handler.post(refresh);
+    }
+
+    void applyMeterOrientation() {
+        int orientation = meter.prefs.getBoolean(Meter.LANDSCAPE_PREF, false)
+                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        if (getRequestedOrientation() != orientation) setRequestedOrientation(orientation);
+    }
     @Override protected void onPause() {
         handler.removeCallbacks(refresh);
         brightness(-1);
@@ -493,6 +509,7 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == 201) beginHire();
+        if (request == BookingReminder.NOTIFICATION_REQUEST) BookingReminder.scheduleAll(this);
         if (request == 202) {
             if (TripService.available(this)) startDispatch();
             else toast("Turn on precise location and GPS to start sharing.");
