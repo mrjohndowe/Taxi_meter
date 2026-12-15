@@ -31,13 +31,22 @@ import java.util.UUID;
 final class Bookings {
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT);
     private final MainActivity app;
-    private final JSONArray queue;
+    private JSONArray queue;
+    private String loadedQueue;
     private LinearLayout list;
     private int shownNext = -1;
 
     Bookings(MainActivity app) {
         this.app = app;
+        reloadQueue();
+    }
+
+    private boolean reloadQueue() {
+        String stored = app.meter.prefs.getString(BookingReminder.BOOKING_PREF, "[]");
+        if (stored.equals(loadedQueue)) return false;
         queue = readQueue(app.meter.prefs);
+        loadedQueue = app.meter.prefs.getString(BookingReminder.BOOKING_PREF, "[]");
+        return true;
     }
 
     static JSONArray readQueue(SharedPreferences preferences) {
@@ -56,6 +65,7 @@ final class Bookings {
     }
 
     void open() {
+        reloadQueue();
         LinearLayout screen = app.screen("Pickup bookings", "bookings");
         app.add(screen, app.button("Add booking", true, () -> edit(-1)), 0);
         app.add(screen, app.button("Reminder permissions", false, this::reminderPermissions), 7);
@@ -73,7 +83,7 @@ final class Bookings {
 
     void refresh() {
         long now = System.currentTimeMillis();
-        if (shownNext != nextReady(queue, now)) render(now);
+        if (reloadQueue() || shownNext != nextReady(queue, now)) render(now);
     }
 
     private void render(long now) {
@@ -136,6 +146,7 @@ final class Bookings {
                     "pickup", address, "destination", destination.getText().toString().trim(),
                     "pickupAt", scheduledAt[0], "driveMinutes", minutes, "id", id,
                     "receivedAt", booking.optLong("receivedAt", System.currentTimeMillis()));
+            reloadQueue();
             try { queue.put(index < 0 ? queue.length() : index, updated); }
             catch (JSONException error) { throw new IllegalStateException(error); }
             save();
@@ -202,6 +213,7 @@ final class Bookings {
     private void remove(int index, String title) {
         new AlertDialog.Builder(app).setTitle(title).setMessage("This removes the booking from the pickup queue.")
                 .setNegativeButton("Keep booking", null).setPositiveButton("Remove", (d, which) -> {
+                    reloadQueue();
                     JSONObject booking = (JSONObject) queue.remove(index);
                     save();
                     BookingReminder.cancel(app, booking.optString("id"));
@@ -209,7 +221,8 @@ final class Bookings {
     }
 
     private void save() {
-        app.meter.prefs.edit().putString(BookingReminder.BOOKING_PREF, queue.toString()).apply();
+        loadedQueue = queue.toString();
+        app.meter.prefs.edit().putString(BookingReminder.BOOKING_PREF, loadedQueue).apply();
         render(System.currentTimeMillis());
     }
 

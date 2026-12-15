@@ -14,7 +14,18 @@ Open this project in Android Studio with JDK 17 and Android SDK Platform 37. On 
 
 ## GitHub releases
 
-Each push builds a debug APK. A push to `main` publishes the first successful build of each APK version as a GitHub Release, with generated notes and a file such as `Taxi-Meter-1.1.0-debug.apk`. The workflow creates the matching tag when needed. A manual tag push also works when the tag matches the APK version, such as `v1.1.0` for version `1.1.0`. Update `versionName` and increment `versionCode` in `app/build.gradle` to publish another version. Repeated builds of a version keep its existing release asset.
+Each push builds an APK. On `main` or a matching version tag, the workflow publishes a signed APK once per version. Increment both `versionName` (in `major.minor.patch` format) and `versionCode` in `app/build.gradle` for each release.
+
+Use the same private signing keystore and alias for every release. In **GitHub → Settings → Secrets and variables → Actions**, add these repository secrets:
+
+- `TAXIMETER_KEYSTORE_BASE64` with the base64-encoded keystore file
+- `TAXIMETER_KEYSTORE_PASSWORD`, `TAXIMETER_KEY_ALIAS`, and `TAXIMETER_KEY_PASSWORD`
+
+Add the key's SHA-256 certificate fingerprint as the repository variable `TAXIMETER_SIGNING_CERT_SHA256`. Find it with `keytool -list -v -keystore path/to/keystore -alias your-alias`. Keep a private backup of the key. CI verifies the APK against the fingerprint before publishing. With no signing configuration, CI provides a test artifact and skips the release.
+
+For a first install, download the APK from [GitHub Releases](https://github.com/mrjohndowe/Taxi_meter/releases/latest). Taxi Meter checks for updates when opened, at most once per day. **Menu → Check for updates** checks immediately. The app verifies the download, package ID, version code, and signing certificate before opening the Android installer. Allow installs from Taxi Meter if Android prompts you, then confirm the update. Compatible updates install in place and preserve app data.
+
+The published v1.3.0 APK uses certificate fingerprint `09707f7896a000ab137f50412a1883ea896bc30b94635c4b82aca5d0174ff54f`. Updating that APK in place requires the matching private key. If the original key is unavailable, installing the first APK under a new signing key requires a one-time reinstall. Use **Backup** to export settings and **Export hire logs** to save ride records beforehand. Record any open pickups separately.
 
 ## Dispatch dashboard
 
@@ -27,9 +38,10 @@ The Pages dashboard shows available drivers and drivers on a hire. It refreshes 
 1. In **GitHub → Settings → Pages**, select **GitHub Actions** as the source. Push the dispatch files to `main` or run **Deploy Dispatch Dashboard** from Actions. The expected project URL is [Taxi Meter Dispatch](https://mrjohndowe.github.io/Taxi_meter/).
 2. In your Supabase project, run [dispatch.sql](supabase/dispatch.sql) in the SQL Editor. Add a dispatcher account under **Authentication → Users**. If only administrators should add accounts, disable public signup in the project's authentication settings.
 3. On the dispatch dashboard, sign in with that account using the Supabase project URL and its `sb_publishable_…` key. Select **Add driver** and privately share the pairing code with the driver. Each dispatcher account manages its own roster.
-4. On Android, open **Menu → Dispatch sharing**, paste the code, grant precise location, and select **Start sharing**. Sharing continues between hires until the driver selects **Stop sharing**. Removing a driver from the dashboard revokes that driver's pairing code.
+4. On Android, open **Menu → Dispatch sharing**, paste the code, grant precise location, and select **Start sharing**. Allow notifications for booking alerts. Sharing continues between hires until the driver selects **Stop sharing**. Removing a driver from the dashboard revokes that driver's pairing code.
+5. On the site, select **Send booking**, choose a paired driver, and enter the pickup date, time, address, and estimated drive time. The time uses the dispatcher's device time zone. With sharing on and both devices online, the booking normally appears in the driver's pickup queue within a few seconds. A queued booking waits for the driver to reconnect. The dashboard shows **Delivered** after Taxi Meter saves and acknowledges it. Pickup reminders follow the same schedule as manually entered bookings.
 
-Dispatch stores only the most recent location for each driver. The dashboard requires sign-in to read locations. Drivers send no fares, receipts, or trip history to dispatch.
+Dispatch stores the most recent driver location and booking details. The dashboard requires dispatcher sign-in. Drivers can receive only bookings addressed to their paired driver ID.
 
 ## Run a hire
 
@@ -71,7 +83,7 @@ Use this XML format for **Preset wizard → Import extras XML**.
 
 ## Integration scope
 
-This version uses Android GPS and stores its hires locally. It includes sample presets and accepts user-provided catalogs. Supabase receives live driver location only when dispatch sharing is turned on. Use Android sharing to send exports through your chosen email app.
+This version uses Android GPS and stores hires locally. It includes sample presets and accepts user-provided catalogs. Dispatch sharing enables location reporting and incoming bookings through Supabase. Use Android sharing to send exports through your chosen email app.
 
 The included rates are for setup and demonstration. Verify your actual tariff configuration and meter accuracy before charging passengers.
 

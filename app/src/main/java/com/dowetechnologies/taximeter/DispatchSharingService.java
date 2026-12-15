@@ -17,6 +17,8 @@ import android.os.Looper;
 import android.os.SystemClock;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
+import org.json.JSONException;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,6 +34,7 @@ public final class DispatchSharingService extends Service implements LocationLis
     static final String CONFIG_KEY = "dispatch_pairing";
     private static final long INTERVAL_MS = 10000;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor();
+    private static final ExecutorService INBOX = Executors.newSingleThreadExecutor();
     static DispatchSharingService active;
     static String status = "Sharing off";
 
@@ -43,6 +46,7 @@ public final class DispatchSharingService extends Service implements LocationLis
     private boolean inFlight;
     private boolean sharing;
     private long nextReport;
+    private boolean checkingBookings;
 
     static final class Pairing {
         final URI endpoint;
@@ -69,9 +73,13 @@ public final class DispatchSharingService extends Service implements LocationLis
             Object latitude = position == null ? JSONObject.NULL : position.getLatitude();
             Object longitude = position == null ? JSONObject.NULL : position.getLongitude();
             Object accuracy = position == null ? JSONObject.NULL : position.getAccuracy();
-            byte[] data = Meter.object("p_token", token, "p_status", state, "p_latitude", latitude,
-                    "p_longitude", longitude, "p_accuracy_m", accuracy).toString().getBytes(StandardCharsets.UTF_8);
-            HttpsURLConnection connection = (HttpsURLConnection) endpoint.toURL().openConnection();
+            return call("report_dispatch_location", Meter.object("p_token", token, "p_status", state, "p_latitude", latitude,
+                    "p_longitude", longitude, "p_accuracy_m", accuracy)).trim().equals("true");
+        }
+
+        String call(String procedure, JSONObject input) throws IOException {
+            byte[] data = input.toString().getBytes(StandardCharsets.UTF_8);
+            HttpsURLConnection connection = (HttpsURLConnection) endpoint.resolve(procedure).toURL().openConnection();
             try {
                 connection.setRequestMethod("POST");
                 connection.setRequestProperty("apikey", key);
@@ -84,11 +92,11 @@ public final class DispatchSharingService extends Service implements LocationLis
                 try (OutputStream output = connection.getOutputStream()) {
                     output.write(data);
                 }
-                if (connection.getResponseCode() != 200) throw new IOException("Dispatch request failed.");
-                try (InputStream input = connection.getInputStream()) {
-                    StringBuilder result = new StringBuilder(16);
-                    for (int value; result.length() < 16 && (value = input.read()) != -1; ) result.append((char) value);
-                    return result.toString().trim().equals("true");
+                int code = connection.getResponseCode();
+                if (code == 204) return "";
+                if (code != 200) throw new IOException("Dispatch request failed.");
+                try (InputStream response = connection.getInputStream()) {
+                    return Records.read(response);
                 }
             } finally {
                 connection.disconnect();
@@ -131,6 +139,7 @@ public final class DispatchSharingService extends Service implements LocationLis
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             if (!sharing) return;
+            checkBookings();
             long elapsed = SystemClock.elapsedRealtime();
             if (fix == null || SystemClock.elapsedRealtimeNanos() - fix.getElapsedRealtimeNanos() > 25_000_000_000L) {
                 status = "Waiting for a GPS fix";
@@ -140,6 +149,34 @@ public final class DispatchSharingService extends Service implements LocationLis
             handler.postDelayed(this, 2000);
         }
     };
+
+    private void checkBookings() {
+        if (checkingBookings) return;
+        checkingBookings = true;
+        INBOX.execute(() -> {
+            try {
+                JSONArray incoming = new JSONArray(pairing.call("pending_dispatch_bookings", Meter.object("p_token", pairing.token)));
+                handler.post(() -> {
+                    if (!sharing) return;
+                    JSONArray accepted;
+                    try { accepted = DispatchBookings.receive(this, incoming); }
+                    catch (IllegalStateException error) {
+                        checkingBookings = false;
+                        android.util.Log.w("TaxiMeter", "Could not open the dispatch pickup queue");
+                        return;
+                    }
+                    if (accepted.length() == 0) { checkingBookings = false; return; }
+                    INBOX.execute(() -> {
+                        try { pairing.call("ack_dispatch_bookings", Meter.object("p_token", pairing.token, "p_ids", accepted)); }
+                        catch (IOException ignored) { /* An unacknowledged delivery will be retried. */ }
+                        finally { handler.post(() -> checkingBookings = false); }
+                    });
+                });
+            } catch (IOException | JSONException error) {
+                handler.post(() -> checkingBookings = false);
+            }
+        });
+    }
 
     @Override public void onLocationChanged(Location location) {
         if (!sharing || !location.hasAccuracy() || location.getAccuracy() > 250) return;

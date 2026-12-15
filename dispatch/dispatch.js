@@ -13,6 +13,8 @@ let removing = null;
 let map = null;
 let markers = new Map();
 let firstFit = true;
+const bookingForm = el("booking-form");
+let bookingAttempt;
 
 function message(target, text) {
   target.hidden = !text;
@@ -128,6 +130,9 @@ function signOut(reason = "") {
   renewal = null;
   project = null;
   roster = [];
+  bookingAttempt = null;
+  bookingForm.reset();
+  el("booking-deliveries").replaceChildren();
   removing = null;
   firstFit = true;
   el("filter").value = "";
@@ -159,6 +164,7 @@ async function refresh() {
     const rows = await authorized(records());
     if (project !== config) return;
     roster = rows;
+    refreshBookings(config);
     el("sync").textContent = `Updated at ${new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(new Date())}`;
   } catch {
     if (project === config) el("sync").textContent = "Connection interrupted. Retrying…";
@@ -170,6 +176,61 @@ async function refresh() {
     }
   }
 }
+
+async function refreshBookings(config) {
+  try {
+    const rows = await authorized("/rest/v1/dispatch_bookings?select=driver_id,pickup_at,created_at,delivered_at&order=created_at.desc&limit=10");
+    if (project !== config) return;
+    el("booking-deliveries").replaceChildren(...rows.map((booking) => {
+      const driver = roster.find((entry) => entry.id === booking.driver_id);
+      const time = new Date(booking.pickup_at).toLocaleString();
+      return node("li", "", `${driver?.name ?? "Driver"} · ${time} · ${booking.delivered_at ? "Delivered to phone" : "Waiting for driver"}`);
+    }));
+    message(el("booking-status"), rows.length ? "" : "No bookings sent yet.");
+  } catch {
+    if (project === config) message(el("booking-status"), "Booking status is unavailable. Check the dispatch database setup and connection.");
+  }
+}
+
+el("new-booking").addEventListener("click", () => {
+  const driver = bookingForm.elements.driver;
+  const selected = driver.value;
+  driver.replaceChildren(new Option("Choose a driver", ""), ...roster.map((entry) => new Option(entry.name, entry.id)));
+  if (roster.some((entry) => entry.id === selected)) driver.value = selected;
+  message(el("booking-error"), roster.length ? "" : "Add a driver before sending a booking.");
+  el("booking-dialog").showModal();
+});
+
+bookingForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const config = project;
+  const data = new FormData(bookingForm);
+  const date = new Date(data.get("time"));
+  const customer = data.get("customer").trim();
+  const pickup = data.get("pickup").trim();
+  if (!customer || !pickup || !Number.isFinite(date.getTime()) || date <= new Date()) {
+    message(el("booking-error"), "Enter the customer name, pickup address, and a future pickup time.");
+    return;
+  }
+  const fields = { p_driver_id: data.get("driver"), p_customer: customer, p_phone: data.get("phone").trim(),
+    p_pickup: pickup, p_destination: data.get("destination").trim(), p_pickup_at: date.toISOString(), p_drive_minutes: Number(data.get("drive")) };
+  const fingerprint = JSON.stringify(fields);
+  if (bookingAttempt?.fingerprint !== fingerprint) bookingAttempt = { fingerprint, id: crypto.randomUUID() };
+  event.submitter.disabled = true;
+  message(el("booking-error"), "");
+  try {
+    await authorized("/rest/v1/rpc/send_dispatch_booking", { method: "POST", body: { p_id: bookingAttempt.id, ...fields } });
+    if (project !== config) return;
+    bookingAttempt = null;
+    bookingForm.reset();
+    el("booking-dialog").close();
+    refreshBookings(config);
+  } catch (error) {
+    if (project === config) message(el("booking-error"), error.message);
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
 
 function position(driver) {
   return Number.isFinite(driver.latitude) && Number.isFinite(driver.longitude)

@@ -15,6 +15,9 @@ public final class ExportProvider extends ContentProvider {
 
     private File file(Uri uri) {
         String name = uri.getLastPathSegment();
+        if (uri.getPathSegments().size() == 1 && AppUpdater.APK.equals(name)) {
+            return new File(getContext().getCacheDir(), name);
+        }
         if (uri.getPathSegments().size() != 1 || name == null || !name.matches("[a-zA-Z0-9_-]+\\.(pdf|txt|csv)"))
             throw new IllegalArgumentException("Unknown export.");
         return new File(new File(getContext().getCacheDir(), DIRECTORY), name);
@@ -22,6 +25,7 @@ public final class ExportProvider extends ContentProvider {
 
     @Override public String getType(Uri uri) {
         String name = file(uri).getName();
+        if (AppUpdater.APK.equals(name)) return AppUpdater.APK_TYPE;
         return name.endsWith(".pdf") ? "application/pdf" : name.endsWith(".csv") ? "text/csv" : "text/plain";
     }
 

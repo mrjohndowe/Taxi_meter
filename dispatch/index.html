@@ -27,11 +27,12 @@
         <button class="button primary" type="submit">Sign in</button>
         <p id="login-error" class="error" role="alert" hidden></p>
       </form>
+      <p><a href="https://github.com/mrjohndowe/Taxi_meter/releases/latest">Download Taxi Meter for Android</a></p>
     </section>
     <section id="dashboard" hidden>
       <div class="heading">
         <div><h1>Fleet map</h1><p id="sync" role="status">Loading driver locations…</p></div>
-        <button id="add-driver" class="button primary">Add driver</button>
+        <div class="dialog-actions"><button id="add-driver" class="button secondary">Add driver</button><button id="new-booking" class="button primary">Send booking</button></div>
       </div>
       <div class="stats" aria-label="Driver status totals">
         <div><span>Total drivers</span><strong id="count-all">0</strong></div>
@@ -50,6 +51,11 @@
           <p id="map-message" role="status">Waiting for a driver to share a GPS fix.</p>
         </div>
       </div>
+      <section class="setup" aria-labelledby="bookings-title">
+        <h2 id="bookings-title">Recent booking deliveries</h2>
+        <p id="booking-status" role="status"></p>
+        <ul id="booking-deliveries"></ul>
+      </section>
     </section>
   </main>
   <dialog id="pair-dialog">
@@ -66,6 +72,20 @@
       <label>Driver pairing code<textarea id="pair-code" readonly rows="4" spellcheck="false"></textarea></label>
       <div class="dialog-actions"><button class="button secondary close" type="button">Done</button><button id="copy" class="button primary" type="button">Copy code</button></div>
     </section>
+  </dialog>
+  <dialog id="booking-dialog">
+    <form id="booking-form">
+      <h2>Send pickup booking</h2>
+      <label><span id="booking-driver-label">Driver</span><select name="driver" aria-labelledby="booking-driver-label" required></select></label>
+      <label>Customer name<input name="customer" maxlength="100" required></label>
+      <label>Phone (optional)<input type="tel" name="phone" maxlength="40"></label>
+      <label>Pickup address<input name="pickup" maxlength="300" required></label>
+      <label>Destination (optional)<input name="destination" maxlength="300"></label>
+      <label>Pickup date and time (local)<input type="datetime-local" name="time" required></label>
+      <label>Estimated drive in minutes<input type="number" name="drive" min="1" max="1440" required></label>
+      <div class="dialog-actions"><button class="button secondary close" type="button">Close</button><button class="button primary" type="submit">Send booking</button></div>
+      <p id="booking-error" class="error" role="alert" hidden></p>
+    </form>
   </dialog>
   <dialog id="remove-dialog">
     <form id="remove-form"><h2>Remove driver?</h2><p id="remove-message"></p>

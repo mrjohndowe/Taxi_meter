@@ -38,10 +38,12 @@ public final class MainActivity extends Activity {
     private TextToSpeech speech;
     private String page = "";
     private long touchAt;
+    private AppUpdater updater;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         meter = Meter.get(this);
+        updater = new AppUpdater(this);
         applyMeterOrientation();
         setup = new Setup(this);
         records = new Records(this);
@@ -75,6 +77,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         touchAt = SystemClock.elapsedRealtime();
         BookingReminder.scheduleAll(this);
+        updater.onResume();
         handler.post(refresh);
     }
 
@@ -85,6 +88,7 @@ public final class MainActivity extends Activity {
         if (getRequestedOrientation() != orientation) setRequestedOrientation(orientation);
     }
     @Override protected void onPause() {
+        updater.onPause();
         handler.removeCallbacks(refresh);
         brightness(-1);
         super.onPause();
@@ -639,7 +643,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        String[] entries = {"Settings & presets", "Hire history", "Totals", "Event log", "Export hire logs", "Backup", "Restore", "GPS settings", "Lock meter controls", "About Taxi Meter", "Dispatch sharing", "Bookings"};
+        String[] entries = {"Settings & presets", "Hire history", "Totals", "Event log", "Export hire logs", "Backup", "Restore", "GPS settings", "Lock meter controls", "About Taxi Meter", "Dispatch sharing", "Bookings", "Check for updates"};
         new AlertDialog.Builder(this).setTitle("Taxi Meter").setItems(entries, (d, item) -> {
             switch (item) {
                 case 0 -> setup.open();
@@ -656,6 +660,7 @@ public final class MainActivity extends Activity {
                         .setPositiveButton("Close", null).show();
                 case 10 -> showDispatch();
                 case 11 -> showBookings();
+                case 12 -> updater.check(true);
             }
         }).show();
     }
@@ -731,6 +736,11 @@ public final class MainActivity extends Activity {
         try {
             DispatchSharingService.status = "Starting location sharing…";
             startForegroundService(new Intent(this, DispatchSharingService.class));
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    && !meter.prefs.getBoolean("askedPickupNotification", false)) {
+                meter.prefs.edit().putBoolean("askedPickupNotification", true).apply();
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, BookingReminder.NOTIFICATION_REQUEST);
+            }
         } catch (RuntimeException error) {
             DispatchSharingService.status = "Android could not start location sharing.";
         }

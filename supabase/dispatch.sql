@@ -84,3 +84,63 @@ revoke all on function public.report_dispatch_location(text, text, double precis
     from public, anon, authenticated;
 grant execute on function public.report_dispatch_location(text, text, double precision, double precision, double precision)
     to anon, authenticated;
+
+create table if not exists public.dispatch_bookings (
+    id uuid primary key,
+    driver_id uuid not null references public.dispatch_drivers(id) on delete cascade,
+    customer text not null check (char_length(btrim(customer)) between 1 and 100),
+    phone text not null check (char_length(phone) <= 40),
+    pickup text not null check (char_length(btrim(pickup)) between 1 and 300),
+    destination text not null check (char_length(destination) <= 300),
+    pickup_at timestamptz not null check (isfinite(pickup_at)),
+    drive_minutes integer not null check (drive_minutes between 1 and 1440),
+    created_at timestamptz not null default clock_timestamp(),
+    delivered_at timestamptz
+);
+create index if not exists dispatch_bookings_driver_idx on public.dispatch_bookings(driver_id, created_at, id);
+alter table public.dispatch_bookings enable row level security;
+revoke all on public.dispatch_bookings from public, anon, authenticated;
+grant select on public.dispatch_bookings to authenticated;
+drop policy if exists dispatch_read_own_bookings on public.dispatch_bookings;
+create policy dispatch_read_own_bookings on public.dispatch_bookings for select to authenticated using (
+    exists (select 1 from public.dispatch_drivers d where d.id = driver_id)
+);
+
+create or replace function public.send_dispatch_booking(
+    p_id uuid, p_driver_id uuid, p_customer text, p_phone text, p_pickup text,
+    p_destination text, p_pickup_at timestamptz, p_drive_minutes integer
+) returns void language plpgsql security definer set search_path = '' as $$
+begin
+    if not exists (select 1 from public.dispatch_drivers d where d.id = p_driver_id and d.owner_id = auth.uid()) then
+        raise exception 'Choose a driver from your fleet.' using errcode = '42501';
+    end if;
+    insert into public.dispatch_bookings(id, driver_id, customer, phone, pickup, destination, pickup_at, drive_minutes)
+    values (p_id, p_driver_id, btrim(p_customer), btrim(p_phone), btrim(p_pickup), btrim(p_destination), p_pickup_at, p_drive_minutes)
+    on conflict (id) do nothing;
+    if not found and not exists (select 1 from public.dispatch_bookings b where b.id = p_id and b.driver_id = p_driver_id
+        and b.customer = btrim(p_customer) and b.phone = btrim(p_phone) and b.pickup = btrim(p_pickup)
+        and b.destination = btrim(p_destination) and b.pickup_at = p_pickup_at and b.drive_minutes = p_drive_minutes) then
+        raise exception 'A different booking already uses this ID.' using errcode = '23505';
+    end if;
+end;
+$$;
+
+create or replace function public.pending_dispatch_bookings(p_token text)
+returns setof public.dispatch_bookings language sql security definer set search_path = '' as $$
+    select b.* from public.dispatch_bookings b join public.dispatch_drivers d on d.id = b.driver_id
+    where p_token ~ '^[0-9a-f]{64}$' and d.token_hash = extensions.digest(p_token, 'sha256') and b.delivered_at is null
+    order by b.created_at, b.id limit 25;
+$$;
+
+create or replace function public.ack_dispatch_bookings(p_token text, p_ids uuid[])
+returns void language sql security definer set search_path = '' as $$
+    update public.dispatch_bookings b set delivered_at = now() from public.dispatch_drivers d
+    where b.driver_id = d.id and p_token ~ '^[0-9a-f]{64}$' and d.token_hash = extensions.digest(p_token, 'sha256')
+        and b.id = any(p_ids) and b.delivered_at is null;
+$$;
+
+revoke all on function public.send_dispatch_booking(uuid,uuid,text,text,text,text,timestamptz,integer) from public, anon, authenticated;
+revoke all on function public.pending_dispatch_bookings(text) from public, anon, authenticated;
+revoke all on function public.ack_dispatch_bookings(text,uuid[]) from public, anon, authenticated;
+grant execute on function public.send_dispatch_booking(uuid,uuid,text,text,text,text,timestamptz,integer) to authenticated;
+grant execute on function public.pending_dispatch_bookings(text), public.ack_dispatch_bookings(text,uuid[]) to anon, authenticated;
