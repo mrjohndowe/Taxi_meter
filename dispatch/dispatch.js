@@ -10,6 +10,8 @@ let timer = null;
 let refreshing = false;
 let roster = [];
 let removing = null;
+let keyChange = null;
+let keyListRequest = 0;
 let map = null;
 let markers = new Map();
 let firstFit = true;
@@ -104,9 +106,9 @@ connection.addEventListener("submit", async (event) => {
     connection.elements.password.value = "";
     try { localStorage.setItem("taximeter-dispatch-project", JSON.stringify(config)); } catch { /* Optional convenience. */ }
     el("connect").hidden = true;
-    el("dashboard").hidden = false;
     el("sign-out").hidden = false;
     el("sync").textContent = "Loading driver locations…";
+    showDispatchPage();
     initializeMap();
     refresh();
   } catch (error) {
@@ -134,11 +136,15 @@ function signOut(reason = "") {
   bookingForm.reset();
   el("booking-deliveries").replaceChildren();
   removing = null;
+  keyChange = null;
+  keyListRequest++;
+  el("driver-key-list").replaceChildren();
   firstFit = true;
   el("filter").value = "";
   render();
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   el("dashboard").hidden = true;
+  el("driver-keys").hidden = true;
   el("sign-out").hidden = true;
   el("connect").hidden = false;
   message(el("login-error"), reason);
@@ -149,6 +155,96 @@ el("sign-out").addEventListener("click", () => {
   const token = session?.token;
   signOut();
   if (config && token) request(config, "/auth/v1/logout?scope=local", { token, method: "POST" }).catch(() => {});
+});
+
+function showDispatchPage() {
+  if (!project) return;
+  const keys = location.hash === "#driver-keys";
+  el("dashboard").hidden = keys;
+  el("driver-keys").hidden = !keys;
+  if (keys) {
+    el("driver-keys-title").focus();
+    refreshDriverKeys();
+  } else {
+    map?.invalidateSize({ pan: false });
+  }
+}
+
+window.addEventListener("hashchange", showDispatchPage);
+el("open-driver-keys").addEventListener("click", () => { location.hash = "driver-keys"; });
+el("back-to-fleet").addEventListener("click", () => { location.hash = ""; });
+
+async function refreshDriverKeys() {
+  if (el("driver-keys").hidden) return;
+  const config = project;
+  const requestId = ++keyListRequest;
+  const list = el("driver-key-list");
+  list.replaceChildren();
+  message(el("driver-keys-status"), "Loading driver keys.");
+  try {
+    const rows = await authorized("/rest/v1/rpc/list_dispatch_driver_keys", { method: "POST", body: {} });
+    if (project !== config || requestId !== keyListRequest) return;
+    for (const driver of rows) {
+      const item = node("li", "driver-key-row");
+      const detail = node("div", "");
+      detail.append(node("strong", "", driver.name));
+      const status = driver.active ? "Active" : "Revoked";
+      const updated = driver.key_updated_at ? " · " + new Date(driver.key_updated_at).toLocaleString() : "";
+      detail.append(node("small", "", (driver.vehicle ? driver.vehicle + " · " : "") + status + updated));
+      const actions = node("div", "dialog-actions");
+      const issue = node("button", "button secondary", driver.active ? "Rotate key" : "Issue key");
+      issue.addEventListener("click", () => confirmKeyChange(driver, false));
+      actions.append(issue);
+      if (driver.active) {
+        const revoke = node("button", "button secondary", "Revoke key");
+        revoke.addEventListener("click", () => confirmKeyChange(driver, true));
+        actions.append(revoke);
+      }
+      item.append(detail, actions);
+      list.append(item);
+    }
+    message(el("driver-keys-status"), rows.length ? "" : "Add a driver to issue their first key.");
+  } catch {
+    if (project === config && requestId === keyListRequest) {
+      message(el("driver-keys-status"), "Could not load driver keys. Check your connection and run the current dispatch database setup.");
+    }
+  }
+}
+
+function confirmKeyChange(driver, revoke) {
+  keyChange = { driver, revoke };
+  const title = revoke ? "Revoke key" : driver.active ? "Rotate key" : "Issue key";
+  el("driver-key-title").textContent = title;
+  el("confirm-driver-key").textContent = title;
+  el("driver-key-message").textContent = revoke
+    ? `${driver.name} will stop receiving bookings and reporting location until paired again. Their driver profile and bookings will be saved.`
+    : driver.active ? `${driver.name}'s current key will stop working. Send the new code to reconnect their phone.`
+      : `Create a pairing code for ${driver.name}.`;
+  message(el("driver-key-error"), "");
+  el("driver-key-dialog").showModal();
+}
+
+el("driver-key-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!keyChange) return;
+  const config = project;
+  const { driver, revoke } = keyChange;
+  const button = event.submitter;
+  button.disabled = true;
+  message(el("driver-key-error"), "");
+  try {
+    const token = revoke ? null : newDriverToken();
+    await authorized("/rest/v1/rpc/set_dispatch_driver_key", { method: "POST", body: { p_driver_id: driver.id, p_token: token } });
+    if (project !== config) return;
+    el("driver-key-dialog").close();
+    if (token) showPairCode(config, token);
+    refreshDriverKeys();
+    refresh();
+  } catch (error) {
+    if (project === config) message(el("driver-key-error"), error.message);
+  } finally {
+    button.disabled = false;
+  }
 });
 
 async function refresh() {
@@ -201,6 +297,46 @@ el("new-booking").addEventListener("click", () => {
   message(el("booking-error"), roster.length ? "" : "Add a driver before sending a booking.");
   el("booking-dialog").showModal();
 });
+
+const { time: pickupTime, arriveBy: arrivalTime, tripMinutes } = bookingForm.elements;
+const minute = 60_000;
+let tripTimeAnchor = pickupTime;
+
+function localDateTime(timestamp) {
+  const date = new Date(timestamp);
+  const part = (value, digits = 2) => String(value).padStart(digits, "0");
+  return `${part(date.getFullYear(), 4)}-${part(date.getMonth() + 1)}-${part(date.getDate())}T${part(date.getHours())}:${part(date.getMinutes())}`;
+}
+
+function syncTripTimes() {
+  const duration = tripMinutes.valueAsNumber;
+  const start = new Date(tripTimeAnchor.value).getTime();
+  if (!tripMinutes.validity.valid || !Number.isFinite(duration) || !Number.isFinite(start)) return;
+  const fromPickup = tripTimeAnchor === pickupTime;
+  const updated = start + (fromPickup ? 1 : -1) * duration * minute;
+  if (Number.isFinite(new Date(updated).getTime())) {
+    (fromPickup ? arrivalTime : pickupTime).value = localDateTime(updated);
+  }
+}
+
+for (const field of [pickupTime, arrivalTime]) {
+  field.addEventListener("change", () => {
+    tripTimeAnchor = field;
+    if (!field.value) {
+      tripMinutes.value = "";
+    } else if (tripMinutes.value) {
+      syncTripTimes();
+    } else {
+      const elapsed = (new Date(arrivalTime.value) - new Date(pickupTime.value)) / minute;
+      if (elapsed > 0) tripMinutes.value = elapsed;
+    }
+  });
+}
+tripMinutes.addEventListener("input", () => {
+  if (!tripTimeAnchor.value) tripTimeAnchor = pickupTime.value ? pickupTime : arrivalTime;
+  syncTripTimes();
+});
+bookingForm.addEventListener("reset", () => { tripTimeAnchor = pickupTime; });
 
 bookingForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -356,7 +492,7 @@ function fitDrivers() {
 
 el("fit").addEventListener("click", fitDrivers);
 el("filter").addEventListener("input", render);
-el("add-driver").addEventListener("click", () => {
+function openAddDriver() {
   el("pair-form").reset();
   el("pair-code").value = "";
   el("pair-form").hidden = false;
@@ -364,10 +500,26 @@ el("add-driver").addEventListener("click", () => {
   el("copy").textContent = "Copy code";
   message(el("pair-error"), "");
   el("pair-dialog").showModal();
-});
+}
+el("add-driver").addEventListener("click", openAddDriver);
+el("add-driver-from-keys").addEventListener("click", openAddDriver);
+
+function newDriverToken() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)), (part) => part.toString(16).padStart(2, "0")).join("");
+}
+
+function showPairCode(config, token) {
+  el("pair-code").value = JSON.stringify({ url: config.url, key: config.key, token });
+  el("pair-form").hidden = true;
+  el("pair-result").hidden = false;
+  el("copy").textContent = "Copy code";
+  if (!el("pair-dialog").open) el("pair-dialog").showModal();
+  el("pair-code").focus();
+}
 
 el("pair-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const config = project;
   const button = event.submitter;
   button.disabled = true;
   message(el("pair-error"), "");
@@ -375,17 +527,16 @@ el("pair-form").addEventListener("submit", async (event) => {
     const form = new FormData(event.currentTarget);
     const name = form.get("name").trim();
     if (!name) throw new Error("Enter a driver name.");
-    const token = [...crypto.getRandomValues(new Uint8Array(32))].map((part) => part.toString(16).padStart(2, "0")).join("");
+    const token = newDriverToken();
     await authorized("/rest/v1/rpc/provision_dispatch_driver", { method: "POST", body: {
       p_name: name, p_vehicle: form.get("vehicle").trim(), p_token: token,
     } });
-    el("pair-code").value = JSON.stringify({ url: project.url, key: project.key, token });
-    el("pair-form").hidden = true;
-    el("pair-result").hidden = false;
-    el("pair-code").focus();
+    if (project !== config) return;
+    showPairCode(config, token);
+    refreshDriverKeys();
     refresh();
   } catch (error) {
-    message(el("pair-error"), error.message);
+    if (project === config) message(el("pair-error"), error.message);
   } finally {
     button.disabled = false;
   }

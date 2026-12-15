@@ -16,6 +16,8 @@ create table if not exists public.dispatch_drivers (
         or (status in ('available', 'on_hire') and latitude is not null and longitude is not null and accuracy_m is not null))
 );
 create index if not exists dispatch_drivers_owner_idx on public.dispatch_drivers(owner_id);
+alter table public.dispatch_drivers alter column token_hash drop not null;
+alter table public.dispatch_drivers add column if not exists key_updated_at timestamptz;
 
 alter table public.dispatch_drivers enable row level security;
 revoke all on public.dispatch_drivers from public, anon, authenticated;
@@ -46,12 +48,39 @@ begin
     if p_token is null or p_token !~ '^[0-9a-f]{64}$' then
         raise exception 'Invalid driver key.' using errcode = '22023';
     end if;
-    insert into public.dispatch_drivers(owner_id, name, vehicle, token_hash)
-    values (owner, btrim(p_name), btrim(p_vehicle), extensions.digest(p_token, 'sha256'))
+    insert into public.dispatch_drivers(owner_id, name, vehicle, token_hash, key_updated_at)
+    values (owner, btrim(p_name), btrim(p_vehicle), extensions.digest(p_token, 'sha256'), now())
     returning id into driver_id;
     return driver_id;
 end;
 $$;
+
+create or replace function public.list_dispatch_driver_keys()
+returns table(id uuid, name text, vehicle text, active boolean, key_updated_at timestamptz)
+language sql stable security definer set search_path = '' as $$
+    select d.id, d.name, d.vehicle, d.token_hash is not null, d.key_updated_at
+    from public.dispatch_drivers d where d.owner_id = (select auth.uid())
+    order by lower(d.name), d.id;
+$$;
+
+create or replace function public.set_dispatch_driver_key(p_driver_id uuid, p_token text)
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+    if p_token is not null and p_token !~ '^[0-9a-f]{64}$' then
+        raise exception 'Invalid driver key.' using errcode = '22023';
+    end if;
+    update public.dispatch_drivers
+    set token_hash = extensions.digest(p_token, 'sha256'), key_updated_at = now(),
+        status = 'offline', latitude = null, longitude = null, accuracy_m = null, updated_at = now()
+    where id = p_driver_id and owner_id = (select auth.uid());
+    if not found then
+        raise exception 'Choose a driver from your fleet.' using errcode = '42501';
+    end if;
+end;
+$$;
+
+revoke all on function public.list_dispatch_driver_keys(), public.set_dispatch_driver_key(uuid,text) from public, anon, authenticated;
+grant execute on function public.list_dispatch_driver_keys(), public.set_dispatch_driver_key(uuid,text) to authenticated;
 
 create or replace function public.report_dispatch_location(
     p_token text, p_status text, p_latitude double precision, p_longitude double precision, p_accuracy_m double precision

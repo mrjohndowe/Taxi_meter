@@ -45,6 +45,10 @@ Dispatch stores the most recent driver location and booking details. The dashboa
 
 For an existing dispatch installation, rerun [dispatch.sql](supabase/dispatch.sql) before deploying the arrival deadline field. Enter a destination and an optional **Arrive at destination by** date and time after pickup. The deadline appears in the dispatch delivery list and on the driver's phone.
 
+On the dispatch form, enter both times to calculate **Estimated trip drive** in minutes. Changing either time then shifts the other by that trip duration. You can also enter one time and the duration to calculate the missing time. **Driver’s estimated drive to pickup** sets the driver’s leave-by reminder.
+
+Open **Driver keys** from the fleet map to issue, rotate, or revoke keys for your drivers. Supabase stores key hashes. Copy a new pairing code before closing it, then send it privately to the driver. Rotating or revoking a key disconnects the old phone and keeps the driver's profile and bookings. Rerun [dispatch.sql](supabase/dispatch.sql) to enable key management on an existing project.
+
 ## Run a hire
 
 1. Open **Menu → Settings & presets**. Choose a preset or configure one in **Custom preset wizard**. The city presets contain example rates.

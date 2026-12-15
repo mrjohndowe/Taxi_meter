@@ -32,7 +32,7 @@
     <section id="dashboard" hidden>
       <div class="heading">
         <div><h1>Fleet map</h1><p id="sync" role="status">Loading driver locations…</p></div>
-        <div class="dialog-actions"><button id="add-driver" class="button secondary">Add driver</button><button id="new-booking" class="button primary">Send booking</button></div>
+        <div class="dialog-actions"><button id="open-driver-keys" class="button secondary">Driver keys</button><button id="add-driver" class="button secondary">Add driver</button><button id="new-booking" class="button primary">Send booking</button></div>
       </div>
       <div class="stats" aria-label="Driver status totals">
         <div><span>Total drivers</span><strong id="count-all">0</strong></div>
@@ -57,6 +57,14 @@
         <ul id="booking-deliveries"></ul>
       </section>
     </section>
+    <section id="driver-keys" hidden>
+      <div class="heading">
+        <div><h1 tabindex="-1" id="driver-keys-title">Driver keys</h1><p>Manage the keys drivers use to pair Taxi Meter with this fleet.</p></div>
+        <div class="dialog-actions"><button id="back-to-fleet" class="button secondary">Fleet map</button><button id="add-driver-from-keys" class="button primary">Add driver</button></div>
+      </div>
+      <p id="driver-keys-status" role="status"></p>
+      <ul id="driver-key-list"></ul>
+    </section>
   </main>
   <dialog id="pair-dialog">
     <form id="pair-form">
@@ -68,10 +76,18 @@
     </form>
     <section id="pair-result" hidden>
       <h2>Pair Taxi Meter</h2>
-      <p>Send this code privately to the driver. On Android, open <strong>Menu → Dispatch sharing</strong>, paste the code, then start sharing.</p>
+      <p>Copy this code before closing and share it privately with the driver. On Android, open <strong>Menu → Dispatch sharing</strong>, paste the code, then start sharing.</p>
       <label>Driver pairing code<textarea id="pair-code" readonly rows="4" spellcheck="false"></textarea></label>
       <div class="dialog-actions"><button class="button secondary close" type="button">Done</button><button id="copy" class="button primary" type="button">Copy code</button></div>
     </section>
+  </dialog>
+  <dialog id="driver-key-dialog" aria-labelledby="driver-key-title" aria-describedby="driver-key-message">
+    <form id="driver-key-form">
+      <h2 id="driver-key-title"></h2>
+      <p id="driver-key-message"></p>
+      <div class="dialog-actions"><button class="button secondary close" type="button">Cancel</button><button id="confirm-driver-key" class="button primary" type="submit"></button></div>
+      <p id="driver-key-error" class="error" role="alert" hidden></p>
+    </form>
   </dialog>
   <dialog id="booking-dialog">
     <form id="booking-form">
@@ -83,7 +99,9 @@
       <label>Destination (optional)<input name="destination" maxlength="300"></label>
       <label>Pickup date and time (local)<input type="datetime-local" name="time" required></label>
       <label>Arrive at destination by (optional, local)<input type="datetime-local" name="arriveBy"></label>
-      <label>Estimated drive in minutes<input type="number" name="drive" min="1" max="1440" required></label>
+      <label>Estimated trip drive (minutes)<input type="number" name="tripMinutes" min="1" step="1" aria-describedby="trip-time-help"></label>
+      <p id="trip-time-help">Enter both times to calculate the drive, or enter one time and the drive to calculate the other.</p>
+      <label>Driver's estimated drive to pickup (minutes)<input type="number" name="drive" min="1" max="1440" required></label>
       <div class="dialog-actions"><button class="button secondary close" type="button">Close</button><button class="button primary" type="submit">Send booking</button></div>
       <p id="booking-error" class="error" role="alert" hidden></p>
     </form>
