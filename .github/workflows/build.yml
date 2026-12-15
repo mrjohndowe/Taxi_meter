@@ -25,6 +25,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - name: Install required Android SDK packages
         run: |
@@ -36,7 +37,20 @@ jobs:
           fi
 
       - name: Build debug APK
-        run: bash ./gradlew --no-daemon :app:assembleDebug
+        shell: bash
+        run: |
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          for delay in 30 60 0; do
+            if bash ./gradlew --no-daemon :app:assembleDebug 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$delay" == 0 ]] || ! grep -q 'Received status code 429' "$log"; then
+              exit 1
+            fi
+            printf 'Dependency server rate-limited the build. Retrying in %s seconds.\n' "$delay"
+            sleep "$delay"
+          done
 
       - name: Read APK version
         id: version
