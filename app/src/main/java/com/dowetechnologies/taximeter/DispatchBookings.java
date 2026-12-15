@@ -39,7 +39,8 @@ final class DispatchBookings {
                     queue.put(Meter.object("id", id, "name", row.getString("customer"),
                             "phone", row.optString("phone", ""), "pickup", row.getString("pickup"),
                             "destination", row.optString("destination", ""), "driveMinutes", row.getInt("drive_minutes"),
-                            "pickupAt", parseTime(row.getString("pickup_at")), "receivedAt", parseTime(row.getString("created_at"))));
+                            "pickupAt", parseTime(row.getString("pickup_at")), "receivedAt", parseTime(row.getString("created_at")),
+                            "arriveBy", row.isNull("arrive_by") ? 0 : parseTime(row.getString("arrive_by"))));
                     seen.add(id);
                 }
                 accepted.put(id);

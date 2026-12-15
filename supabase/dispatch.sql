@@ -97,6 +97,10 @@ create table if not exists public.dispatch_bookings (
     created_at timestamptz not null default clock_timestamp(),
     delivered_at timestamptz
 );
+alter table public.dispatch_bookings add column if not exists arrive_by timestamptz
+    constraint dispatch_booking_arrival_check check (
+        arrive_by is null or (isfinite(arrive_by) and arrive_by > pickup_at and btrim(destination) <> '')
+    );
 create index if not exists dispatch_bookings_driver_idx on public.dispatch_bookings(driver_id, created_at, id);
 alter table public.dispatch_bookings enable row level security;
 revoke all on public.dispatch_bookings from public, anon, authenticated;
@@ -108,21 +112,30 @@ create policy dispatch_read_own_bookings on public.dispatch_bookings for select 
 
 create or replace function public.send_dispatch_booking(
     p_id uuid, p_driver_id uuid, p_customer text, p_phone text, p_pickup text,
-    p_destination text, p_pickup_at timestamptz, p_drive_minutes integer
+    p_destination text, p_pickup_at timestamptz, p_drive_minutes integer, p_arrive_by timestamptz
 ) returns void language plpgsql security definer set search_path = '' as $$
 begin
     if not exists (select 1 from public.dispatch_drivers d where d.id = p_driver_id and d.owner_id = auth.uid()) then
         raise exception 'Choose a driver from your fleet.' using errcode = '42501';
     end if;
-    insert into public.dispatch_bookings(id, driver_id, customer, phone, pickup, destination, pickup_at, drive_minutes)
-    values (p_id, p_driver_id, btrim(p_customer), btrim(p_phone), btrim(p_pickup), btrim(p_destination), p_pickup_at, p_drive_minutes)
+    insert into public.dispatch_bookings(id, driver_id, customer, phone, pickup, destination, pickup_at, drive_minutes, arrive_by)
+    values (p_id, p_driver_id, btrim(p_customer), btrim(p_phone), btrim(p_pickup), btrim(p_destination), p_pickup_at, p_drive_minutes, p_arrive_by)
     on conflict (id) do nothing;
     if not found and not exists (select 1 from public.dispatch_bookings b where b.id = p_id and b.driver_id = p_driver_id
         and b.customer = btrim(p_customer) and b.phone = btrim(p_phone) and b.pickup = btrim(p_pickup)
-        and b.destination = btrim(p_destination) and b.pickup_at = p_pickup_at and b.drive_minutes = p_drive_minutes) then
+        and b.destination = btrim(p_destination) and b.pickup_at = p_pickup_at and b.drive_minutes = p_drive_minutes
+        and b.arrive_by is not distinct from p_arrive_by) then
         raise exception 'A different booking already uses this ID.' using errcode = '23505';
     end if;
 end;
+$$;
+
+create or replace function public.send_dispatch_booking(
+    p_id uuid, p_driver_id uuid, p_customer text, p_phone text, p_pickup text,
+    p_destination text, p_pickup_at timestamptz, p_drive_minutes integer
+) returns void language sql set search_path = '' as $$
+    select public.send_dispatch_booking(p_id, p_driver_id, p_customer, p_phone, p_pickup,
+        p_destination, p_pickup_at, p_drive_minutes, null::timestamptz);
 $$;
 
 create or replace function public.pending_dispatch_bookings(p_token text)
@@ -140,7 +153,9 @@ returns void language sql security definer set search_path = '' as $$
 $$;
 
 revoke all on function public.send_dispatch_booking(uuid,uuid,text,text,text,text,timestamptz,integer) from public, anon, authenticated;
+revoke all on function public.send_dispatch_booking(uuid,uuid,text,text,text,text,timestamptz,integer,timestamptz) from public, anon, authenticated;
 revoke all on function public.pending_dispatch_bookings(text) from public, anon, authenticated;
 revoke all on function public.ack_dispatch_bookings(text,uuid[]) from public, anon, authenticated;
 grant execute on function public.send_dispatch_booking(uuid,uuid,text,text,text,text,timestamptz,integer) to authenticated;
+grant execute on function public.send_dispatch_booking(uuid,uuid,text,text,text,text,timestamptz,integer,timestamptz) to authenticated;
 grant execute on function public.pending_dispatch_bookings(text), public.ack_dispatch_bookings(text,uuid[]) to anon, authenticated;

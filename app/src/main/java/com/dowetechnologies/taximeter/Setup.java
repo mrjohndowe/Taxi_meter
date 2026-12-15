@@ -43,6 +43,7 @@ final class Setup {
         app.item(list, "LED color", ledColor.isEmpty() ? "Use the meter preset color" : ledColor, this::chooseLedColor);
         toggle(list, "Dashboard mode", "Show fare and extras side by side with trip readings and controls", Meter.DASHBOARD_PREF, false, false);
         toggle(list, "Force landscape", "Keep Taxi Meter in landscape", Meter.LANDSCAPE_PREF, false, false);
+        toggle(list, "Meter key sounds", "Play short beeps when you tap the meter controls", Meter.SOUND_PREF, true, false);
         app.item(list, "Custom preset wizard", "Edit rates, schedules, geofences and extras", this::editProfile);
         app.item(list, "Import preset files", "Taxi Meter JSON catalog", () -> app.records.open(Records.IMPORT, "application/json"));
         app.item(list, "Download a preset catalog", "Load a compatible JSON file from an HTTPS URL", this::download);

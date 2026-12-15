@@ -43,6 +43,8 @@ The Pages dashboard shows available drivers and drivers on a hire. It refreshes 
 
 Dispatch stores the most recent driver location and booking details. The dashboard requires dispatcher sign-in. Drivers can receive only bookings addressed to their paired driver ID.
 
+For an existing dispatch installation, rerun [dispatch.sql](supabase/dispatch.sql) before deploying the arrival deadline field. Enter a destination and an optional **Arrive at destination by** date and time after pickup. The deadline appears in the dispatch delivery list and on the driver's phone.
+
 ## Run a hire
 
 1. Open **Menu → Settings & presets**. Choose a preset or configure one in **Custom preset wizard**. The city presets contain example rates.
@@ -54,7 +56,7 @@ To change the meter display, open **Menu → Settings & presets → LED color**.
 
 Turn on **Menu → Settings & presets → Dashboard mode** for side-by-side fare and extras displays, elapsed trip time, distance, and tariff. **Hire** starts a trip, **Stop** pauses it, and **Vacant** confirms finishing and saving it. Turn Dashboard mode off to return to the standard meter.
 
-Turn on **Menu → Settings & presets → Force landscape** to lock Taxi Meter to landscape.
+Turn on **Menu → Settings & presets → Force landscape** to lock Taxi Meter to landscape. The landscape meter hides the Android system bars and uses compact meter keys. In Dashboard mode, the keys and shortcuts sit beside the fare display. Swipe inward from the edge to show the bars. Turn **Meter key sounds** off in the same settings screen to mute the key beeps.
 
 ## Phone bookings
 
@@ -62,7 +64,7 @@ When a customer calls, open **Bookings → Add booking** on the Android meter. E
 
 Taxi Meter reminds the driver 30 minutes and 10 minutes before pickup and calculates a leave-by alert from the drive estimate. It combines alerts that fall at the same time. Reminders whose advance window already passed are skipped, but the leave-by alert can still fire immediately for a pending pickup. Use **Bookings → Reminder permissions** to enable notifications and precise timing. Android can delay reminders when precise timing is off.
 
-The queue lists calls in the order they were entered. **Open next pickup** selects the oldest call whose pickup is due. A future booking keeps its place in call order and becomes eligible when its scheduled time arrives. Open a booking to call back, get directions, edit it, or remove it after pickup or cancellation. The pickup queue is stored on that device.
+The queue lists calls in the order they were entered. **Open next pickup** selects the oldest call whose pickup is due. Add an optional arrival deadline when a customer needs to reach a destination by a certain time. After you select **Picked up**, a booking with a deadline stays visible as **En route**, with directions to the destination and the arrival deadline. Select **Arrived** to clear it from the queue.
 
 ## Set rates and extras
 

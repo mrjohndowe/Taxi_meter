@@ -56,7 +56,7 @@ public final class BookingReminder extends BroadcastReceiver {
     }
 
     static void schedule(Context context, JSONObject booking) {
-        if (!notificationsAllowed(context)) return;
+        if (booking.optBoolean("pickedUp") || !notificationsAllowed(context)) return;
         String id = booking.optString("id");
         long pickup = booking.optLong("pickupAt");
         long now = System.currentTimeMillis();
@@ -121,6 +121,7 @@ public final class BookingReminder extends BroadcastReceiver {
             for (int i = 0; i < queue.length(); i++) {
                 JSONObject booking = queue.getJSONObject(i);
                 if (!id.equals(booking.optString("id"))) continue;
+                if (booking.optBoolean("pickedUp")) return;
                 long pickup = booking.optLong("pickupAt");
                 int drive = booking.optInt("driveMinutes");
                 long now = System.currentTimeMillis();

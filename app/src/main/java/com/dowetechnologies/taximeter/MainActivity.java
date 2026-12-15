@@ -8,6 +8,10 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.os.*;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
@@ -36,6 +40,7 @@ public final class MainActivity extends Activity {
     private boolean meterHasTrip, meterHiring;
     private boolean locked, speechReady, keepScreen;
     private TextToSpeech speech;
+    private ToneGenerator keyTone;
     private String page = "";
     private long touchAt;
     private AppUpdater updater;
@@ -67,10 +72,35 @@ public final class MainActivity extends Activity {
 
     private void fitInsets(WindowInsets insets) {
         if (Build.VERSION.SDK_INT >= 30) {
-            var bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            int types = WindowInsets.Type.displayCutout();
+            if (!landscapeMeter()) types |= WindowInsets.Type.systemBars();
+            var bars = insets.getInsets(types);
             var keyboard = insets.getInsets(WindowInsets.Type.ime());
             root.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, keyboard.bottom));
         }
+    }
+
+    private boolean landscapeMeter() {
+        return page.equals("meter") && getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private void applyMeterFullscreen() {
+        boolean fullscreen = landscapeMeter();
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = getWindow().getInsetsController();
+            if (controller == null) return;
+            controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if (fullscreen) controller.hide(WindowInsets.Type.systemBars());
+            else controller.show(WindowInsets.Type.systemBars());
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(fullscreen
+                    ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : 0);
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) applyMeterFullscreen();
     }
 
     @Override protected void onResume() {
@@ -99,7 +129,11 @@ public final class MainActivity extends Activity {
         super.onSaveInstanceState(out);
     }
 
-    @Override protected void onDestroy() { if (speech != null) speech.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        if (speech != null) speech.shutdown();
+        if (keyTone != null) keyTone.release();
+        super.onDestroy();
+    }
 
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
         touchAt = SystemClock.elapsedRealtime();
@@ -138,16 +172,33 @@ public final class MainActivity extends Activity {
     }
 
     TextView button(String label, boolean primary, Runnable action) {
-        TextView button = text(label, 14, primary ? BG : WHITE, true);
+        boolean compact = landscapeMeter();
+        boolean meterButton = page.equals("meter");
+        TextView button = text(compact ? label.toUpperCase(Locale.ROOT) : label, compact ? 11 : 14,
+                primary ? BG : WHITE, true);
         button.setGravity(Gravity.CENTER);
         button.setMinHeight(dp(48));
-        button.setPadding(dp(12), dp(6), dp(12), dp(6));
-        button.setBackground(shape(primary ? accent : PANEL, primary ? 0 : LINE, 11));
-        android.util.TypedValue ripple = new android.util.TypedValue();
-        getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
-        button.setForeground(getDrawable(ripple.resourceId));
+        if (compact) {
+            StateListDrawable face = new StateListDrawable();
+            face.addState(new int[]{android.R.attr.state_pressed}, primary ? keyFace(blendWithBlack(accent), accent, 0xff72877d)
+                    : keyFace(0xff242b31, 0xff12171a, 0xff62717b));
+            face.addState(new int[0], primary ? keyFace(accent, blendWithBlack(accent), 0xff72877d)
+                    : keyFace(0xff3f474e, 0xff22282e, 0xff65717b));
+            button.setBackground(new InsetDrawable(face, dp(2), dp(8), dp(2), dp(8)));
+            button.setPadding(dp(9), dp(9), dp(9), dp(9));
+        } else {
+            button.setPadding(dp(12), dp(6), dp(12), dp(6));
+            button.setBackground(shape(primary ? accent : PANEL, primary ? 0 : LINE, 11));
+            android.util.TypedValue ripple = new android.util.TypedValue();
+            getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true);
+            button.setForeground(getDrawable(ripple.resourceId));
+        }
+        if (meterButton) button.setSoundEffectsEnabled(false);
         button.setFocusable(true);
-        button.setOnClickListener(v -> action.run());
+        button.setOnClickListener(v -> {
+            if (meterButton) playKeySound(primary);
+            action.run();
+        });
         button.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
@@ -155,6 +206,27 @@ public final class MainActivity extends Activity {
             }
         });
         return button;
+    }
+
+    private GradientDrawable keyFace(int top, int bottom, int rim) {
+        GradientDrawable face = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{top, bottom});
+        face.setStroke(dp(1), rim);
+        face.setCornerRadius(dp(4));
+        return face;
+    }
+
+    private static int blendWithBlack(int color) {
+        return Color.rgb(Color.red(color) * 4 / 5, Color.green(color) * 4 / 5, Color.blue(color) * 4 / 5);
+    }
+
+    private void playKeySound(boolean mainKey) {
+        if (!meter.prefs.getBoolean(Meter.SOUND_PREF, true)) return;
+        try {
+            if (keyTone == null) keyTone = new ToneGenerator(AudioManager.STREAM_MUSIC, 30);
+            keyTone.startTone(mainKey ? ToneGenerator.TONE_PROP_ACK : ToneGenerator.TONE_PROP_BEEP, 75);
+        } catch (RuntimeException ignored) {
+            // Meter controls are available even when the audio output is unavailable.
+        }
     }
 
     void add(LinearLayout parent, View child, int top) {
@@ -177,6 +249,7 @@ public final class MainActivity extends Activity {
         root = stack();
         root.setBackgroundColor(BG);
         setContentView(root);
+        applyMeterFullscreen();
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsets insets = root.getRootWindowInsets();
             if (insets != null) fitInsets(insets);
@@ -184,9 +257,9 @@ public final class MainActivity extends Activity {
         root.requestApplyInsets();
         boolean main = key.equals("meter");
         LinearLayout bar = row();
-        pad(bar, 16, 9);
+        pad(bar, 16, landscapeMeter() ? 0 : 9);
         if (!main) bar.addView(button("‹  Back", false, this::showMeter));
-        TextView heading = text(title, main ? 23 : 21, WHITE, true);
+        TextView heading = text(title, landscapeMeter() ? 17 : main ? 23 : 21, WHITE, true);
         if (!main) heading.setPadding(dp(14), 0, 0, 0);
         bar.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         if (main) bar.addView(button(locked ? "Unlock" : "Menu", false, () -> {
@@ -199,7 +272,7 @@ public final class MainActivity extends Activity {
         scroll.setClipToPadding(false);
         body = stack();
         body.setGravity(Gravity.CENTER_HORIZONTAL);
-        pad(body, wide() ? 24 : 16, 10);
+        pad(body, landscapeMeter() ? 12 : wide() ? 24 : 16, landscapeMeter() ? 4 : 10);
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         if (main && meter.prefs.getBoolean("awake", true)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -231,7 +304,8 @@ public final class MainActivity extends Activity {
         TextView name = text(profile.optString("name"), 15, WHITE, true);
         head.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         signal = text("", 13, MUTED, true);
-        signal.setOnClickListener(v -> gpsSettings());
+        signal.setSoundEffectsEnabled(false);
+        signal.setOnClickListener(v -> { playKeySound(false); gpsSettings(); });
         head.addView(signal);
         add(main, head, 0);
 
@@ -243,15 +317,20 @@ public final class MainActivity extends Activity {
             return;
         }
         elapsed = distanceReadout = dashboardTariff = null;
-        LinearLayout arrangement = wide() ? row() : stack();
-        arrangement.setGravity(Gravity.TOP);
-        add(main, arrangement, 12);
+        boolean compact = landscapeMeter();
+        boolean sideBySide = compact || wide();
+        LinearLayout arrangement = sideBySide ? row() : stack();
+        arrangement.setGravity(compact ? Gravity.CENTER_VERTICAL : Gravity.TOP);
+        if (compact) {
+            arrangement.setMinimumHeight(dp(212));
+            main.addView(arrangement, new LinearLayout.LayoutParams(-1, 0, 1));
+        } else add(main, arrangement, 12);
 
         LinearLayout display = stack();
         pad(display, 15, 13);
         display.setBackground(shape(SCREEN, LINE, 17));
         LinearLayout controls = stack();
-        if (wide()) {
+        if (sideBySide) {
             arrangement.addView(display, new LinearLayout.LayoutParams(0, -2, 3));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 2);
             lp.leftMargin = dp(14);
@@ -272,13 +351,13 @@ public final class MainActivity extends Activity {
         LinearLayout amount = row();
         amount.addView(text(profile.optString("currency"), 26, ledColor, true));
         fare = new LedView(this, ledColor, 6);
-        amount.addView(fare, new LinearLayout.LayoutParams(0, dp(wide() ? 122 : 104), 1));
+        amount.addView(fare, new LinearLayout.LayoutParams(0, dp(compact ? 105 : wide() ? 122 : 104), 1));
         add(display, amount, 6);
         breakdown = text("", 12, MUTED, false);
         add(display, breakdown, 3);
 
         LinearLayout smaller = row();
-        int compactHeight = wide() ? 41 : 35;
+        int compactHeight = sideBySide ? 41 : 35;
         rate = addReadout(smaller, "Tariff", 2, compactHeight, ledColor, this::chooseTariff);
         extra = addReadout(smaller, "Extras", 5, compactHeight, ledColor, () -> editTrip(this::showExtras));
         add(display, smaller, 12);
@@ -298,21 +377,40 @@ public final class MainActivity extends Activity {
     }
 
     private void showDashboard(LinearLayout main, String currency, int color) {
+        boolean compact = landscapeMeter();
+        LinearLayout readingsPanel = main;
+        LinearLayout controlsPanel = main;
+        if (compact) {
+            LinearLayout console = row();
+            console.setGravity(Gravity.CENTER_VERTICAL);
+            console.setMinimumHeight(dp(224));
+            controlsPanel = stack();
+            readingsPanel = stack();
+            pad(controlsPanel, 8, 6);
+            pad(readingsPanel, 9, 8);
+            controlsPanel.setBackground(shape(PANEL, LINE, 6));
+            readingsPanel.setBackground(shape(SCREEN, LINE, 6));
+            console.addView(controlsPanel, new LinearLayout.LayoutParams(0, -2, 2));
+            LinearLayout.LayoutParams readingSpace = new LinearLayout.LayoutParams(0, -2, 3);
+            readingSpace.leftMargin = dp(10);
+            console.addView(readingsPanel, readingSpace);
+            main.addView(console, new LinearLayout.LayoutParams(-1, 0, 1));
+        }
         rate = null;
         status = text("", 13, color, true);
-        add(main, status, 8);
+        add(readingsPanel, status, compact ? 0 : 8);
 
         LinearLayout amounts = row();
-        int height = wide() ? 84 : 66;
+        int height = compact ? 68 : wide() ? 84 : 66;
         fare = addReadout(amounts, "Total fare (" + currency + ")", 6, height, color, null);
         extra = addReadout(amounts, "Extras (" + currency + ")", 5, height, color, () -> editTrip(this::showExtras));
-        add(main, amounts, 8);
+        add(readingsPanel, amounts, 8);
 
         LinearLayout readings = row();
         elapsed = addDashboardReading(readings, "Trip time", null);
         distanceReadout = addDashboardReading(readings, "Distance", null);
         dashboardTariff = addDashboardReading(readings, "Tariff", this::chooseTariff);
-        add(main, readings, 8);
+        add(readingsPanel, readings, 8);
 
         LinearLayout controls = row();
         addDashboardControl(controls, "Vacant", !meterHasTrip, meterHasTrip, () -> editTrip(this::confirmFinish));
@@ -321,13 +419,21 @@ public final class MainActivity extends Activity {
         });
         addDashboardControl(controls, meterHasTrip && !meterHiring ? "Stopped" : "Stop",
                 meterHasTrip && !meterHiring, meterHiring, () -> editTrip(this::stopHire));
-        add(main, controls, 10);
-        addHireActions(main);
+        add(controlsPanel, controls, compact ? 0 : 10);
+        addHireActions(controlsPanel);
+        if (compact) {
+            LinearLayout shortcuts = row();
+            weight(shortcuts, button(meterHasTrip ? "Bookings" : "Dispatch", false,
+                    meterHasTrip ? this::showBookings : this::showDispatch), 0);
+            weight(shortcuts, button("GPS", false, this::gpsSettings), 7);
+            weight(shortcuts, button("Settings", false, () -> { if (canEdit()) setup.open(); }), 7);
+            add(controlsPanel, shortcuts, 3);
+        }
 
         breakdown = text("", 12, MUTED, false);
-        add(main, breakdown, 8);
+        add(readingsPanel, breakdown, 8);
         metrics = text("", 13, MUTED, false);
-        add(main, metrics, 4);
+        add(readingsPanel, metrics, 4);
     }
 
     private TextView addDashboardReading(LinearLayout parent, String label, Runnable action) {
@@ -339,7 +445,8 @@ public final class MainActivity extends Activity {
         add(cell, value, 4);
         if (action != null) {
             cell.setFocusable(true);
-            cell.setOnClickListener(view -> action.run());
+            cell.setSoundEffectsEnabled(false);
+            cell.setOnClickListener(view -> { playKeySound(false); action.run(); });
         }
         weight(parent, cell, parent.getChildCount() == 0 ? 0 : 8);
         return value;
@@ -377,7 +484,7 @@ public final class MainActivity extends Activity {
 
     private LedView addReadout(LinearLayout parent, String name, int digits, int height, int color, Runnable action) {
         LinearLayout block = stack();
-        pad(block, 10, 7);
+        pad(block, 10, landscapeMeter() ? 4 : 7);
         block.setBackground(shape(PANEL, LINE, 9));
         TextView label = text(name, 12, WHITE, true);
         block.addView(label);
@@ -386,7 +493,8 @@ public final class MainActivity extends Activity {
         if (action != null) {
             block.setFocusable(true);
             block.setContentDescription(name + " settings");
-            block.setOnClickListener(v -> action.run());
+            block.setSoundEffectsEnabled(false);
+            block.setOnClickListener(v -> { playKeySound(false); action.run(); });
         }
         weight(parent, block, parent.getChildCount() == 0 ? 0 : 8);
         return readout;

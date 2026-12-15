@@ -11,6 +11,7 @@ import android.os.Build;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.format.DateFormat;
+import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -27,6 +28,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
 import java.util.UUID;
+import java.util.function.LongConsumer;
 
 final class Bookings {
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT);
@@ -76,7 +78,8 @@ final class Bookings {
 
     static int nextReady(JSONArray queue, long now) {
         for (int i = 0; i < queue.length(); i++) {
-            if (queue.optJSONObject(i).optLong("pickupAt") <= now) return i;
+            JSONObject booking = queue.optJSONObject(i);
+            if (!booking.optBoolean("pickedUp") && booking.optLong("pickupAt") <= now) return i;
         }
         return -1;
     }
@@ -102,7 +105,9 @@ final class Bookings {
             JSONObject booking = queue.optJSONObject(i);
             String heading = (i + 1) + ". " + booking.optString("name");
             if (i == shownNext) heading += " · Next pickup";
+            if (booking.optBoolean("pickedUp")) heading += " · En route";
             app.item(list, heading, booking.optString("pickup") + "\n" + pickupLabel(booking.optLong("pickupAt"))
+                    + arrivalLine(booking)
                     + " · Call received " + dateTime(booking.optLong("receivedAt")), () -> showBooking(index));
         }
     }
@@ -118,9 +123,33 @@ final class Bookings {
         EditText destination = app.field(form, "Destination (optional)", booking.optString("destination"), text);
         long[] scheduledAt = {booking.optLong("pickupAt")};
         TextView scheduled = app.button(scheduledAt[0] == 0 ? "Choose pickup date and time" : pickupLabel(scheduledAt[0]), false, () -> {});
-        scheduled.setOnClickListener(view -> schedule(scheduledAt, (TextView) view));
-        scheduled.setContentDescription(scheduled.getText());
+        scheduled.setOnClickListener(view -> schedule(scheduledAt[0], millis -> {
+            scheduledAt[0] = millis;
+            scheduled.setError(null);
+            scheduled.setText(pickupLabel(millis));
+        }));
         app.add(form, scheduled, 12);
+        long[] arriveBy = {booking.optLong("arriveBy")};
+        TextView arrival = app.button(arriveByLabel(arriveBy[0]), false, () -> {});
+        TextView clearArrival = app.button("Clear arrival deadline", false, () -> {});
+        clearArrival.setOnClickListener(view -> {
+            arriveBy[0] = 0;
+            arrival.setText(arriveByLabel(0));
+            arrival.setError(null);
+            view.setVisibility(View.GONE);
+        });
+        clearArrival.setVisibility(arriveBy[0] == 0 ? View.GONE : View.VISIBLE);
+        arrival.setOnClickListener(view -> {
+            long initial = arriveBy[0] > 0 ? arriveBy[0] : scheduledAt[0];
+            schedule(initial, millis -> {
+                arriveBy[0] = millis;
+                arrival.setError(null);
+                arrival.setText(arriveByLabel(millis));
+                clearArrival.setVisibility(View.VISIBLE);
+            });
+        });
+        app.add(form, arrival, 8);
+        app.add(form, clearArrival, 6);
         EditText drive = app.field(form, "Estimated drive to pickup (minutes)", booking.has("driveMinutes")
                 ? booking.optString("driveMinutes") : "", InputType.TYPE_CLASS_NUMBER);
 
@@ -131,9 +160,14 @@ final class Bookings {
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
             String customer = name.getText().toString().trim();
             String address = pickup.getText().toString().trim();
+            String dropoff = destination.getText().toString().trim();
             if (customer.isEmpty()) { name.setError("Enter the customer name."); return; }
             if (address.isEmpty()) { pickup.setError("Enter the pickup address."); return; }
             if (scheduledAt[0] <= 0) { scheduled.setError("Select a pickup date and time."); return; }
+            if (arriveBy[0] != 0) {
+                if (dropoff.isEmpty()) { destination.setError("Enter the destination for this arrival deadline."); return; }
+                if (arriveBy[0] <= scheduledAt[0]) { arrival.setError("Arrival must be after pickup."); return; }
+            }
             int minutes;
             try { minutes = Integer.parseInt(drive.getText().toString().trim()); }
             catch (NumberFormatException error) { minutes = 0; }
@@ -143,7 +177,7 @@ final class Bookings {
                 BookingReminder.cancel(app, id);
             }
             JSONObject updated = Meter.object("name", customer, "phone", phone.getText().toString().trim(),
-                    "pickup", address, "destination", destination.getText().toString().trim(),
+                    "pickup", address, "destination", dropoff, "arriveBy", arriveBy[0], "pickedUp", booking.optBoolean("pickedUp"),
                     "pickupAt", scheduledAt[0], "driveMinutes", minutes, "id", id,
                     "receivedAt", booking.optLong("receivedAt", System.currentTimeMillis()));
             reloadQueue();
@@ -162,25 +196,18 @@ final class Bookings {
         dialog.show();
     }
 
-    private void schedule(long[] scheduledAt, TextView scheduled) {
+    private void schedule(long selected, LongConsumer onSelected) {
         ZoneId zone = ZoneId.systemDefault();
-        ZonedDateTime initial = scheduledAt[0] == 0 ? ZonedDateTime.now(zone).plusMinutes(15)
-                : Instant.ofEpochMilli(scheduledAt[0]).atZone(zone);
+        ZonedDateTime initial = selected == 0 ? ZonedDateTime.now(zone).plusMinutes(15)
+                : Instant.ofEpochMilli(selected).atZone(zone);
         DatePickerDialog date = new DatePickerDialog(app, (picker, year, month, day) -> {
             LocalDate chosen = LocalDate.of(year, month + 1, day);
             new TimePickerDialog(app, (time, hour, minute) -> {
                 long millis = chosen.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli();
-                setPickupTime(scheduled, scheduledAt, millis);
+                onSelected.accept(millis);
             }, initial.getHour(), initial.getMinute(), DateFormat.is24HourFormat(app)).show();
         }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth());
         date.show();
-    }
-
-    private void setPickupTime(TextView button, long[] scheduledAt, long millis) {
-        scheduledAt[0] = millis;
-        button.setError(null);
-        button.setText(pickupLabel(millis));
-        button.setContentDescription("Pickup time, " + pickupLabel(millis));
     }
 
     private void showBooking(int index) {
@@ -188,26 +215,44 @@ final class Bookings {
         String phone = booking.optString("phone");
         String destination = booking.optString("destination");
         String pickup = booking.optString("pickup");
+        boolean pickedUp = booking.optBoolean("pickedUp");
+        boolean hasDeadline = booking.optLong("arriveBy") > 0;
         LinearLayout detail = app.stack();
         app.pad(detail, 16, 8);
         app.add(detail, app.text(pickupLabel(booking.optLong("pickupAt")) + "\nPickup: " + pickup
                 + (destination.isEmpty() ? "" : "\nDestination: " + destination)
-                + (booking.optInt("driveMinutes") > 0 ? "\nLeave by: " + dateTime(BookingReminder.reminderAt(booking.optLong("pickupAt"), booking.optInt("driveMinutes"), "leave")) : ""), 16, MainActivity.WHITE, false), 0);
+                + arrivalLine(booking)
+                + (!pickedUp && booking.optInt("driveMinutes") > 0 ? "\nLeave by: " + dateTime(BookingReminder.reminderAt(booking.optLong("pickupAt"), booking.optInt("driveMinutes"), "leave")) : ""), 16, MainActivity.WHITE, false), 0);
         if (!phone.isEmpty()) app.add(detail, app.button("Call " + phone, false,
                 () -> launch(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null)))), 8);
-        app.add(detail, app.button("Directions to pickup", false,
+        if (!pickedUp) app.add(detail, app.button("Directions to pickup", false,
                 () -> launch(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(pickup))))), 8);
+        if (!destination.isEmpty()) app.add(detail, app.button("Directions to destination", false,
+                () -> launch(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(destination))))), 8);
 
         ScrollView scroll = new ScrollView(app);
         scroll.addView(detail);
         AlertDialog dialog = new AlertDialog.Builder(app).setTitle(booking.optString("name")).setView(scroll)
-                .setPositiveButton("Picked up", (d, which) -> remove(index, "Mark this customer as picked up?"))
+                .setPositiveButton(pickedUp ? "Arrived" : "Picked up", (d, which) -> {
+                    if (pickedUp) remove(index, "Mark this booking as arrived?");
+                    else if (hasDeadline) markPickedUp(index);
+                    else remove(index, "Mark this customer as picked up?");
+                })
                 .setNegativeButton("Close", null).setNeutralButton("Edit", (d, which) -> edit(index)).create();
         app.add(detail, app.button("Cancel booking", false, () -> {
             dialog.dismiss();
             remove(index, "Cancel this pickup booking?");
         }), 8);
         dialog.show();
+    }
+
+    private void markPickedUp(int index) {
+        reloadQueue();
+        JSONObject booking = queue.optJSONObject(index);
+        try { booking.put("pickedUp", true); }
+        catch (JSONException error) { throw new IllegalStateException(error); }
+        save();
+        BookingReminder.cancel(app, booking.optString("id"));
     }
 
     private void remove(int index, String title) {
@@ -247,6 +292,15 @@ final class Bookings {
 
     private static String pickupLabel(long millis) {
         return millis == 0 ? "Pickup ASAP" : "Pickup " + dateTime(millis);
+    }
+
+    private static String arriveByLabel(long millis) {
+        return millis == 0 ? "Choose arrival deadline (optional)" : "Arrive by " + dateTime(millis);
+    }
+
+    private static String arrivalLine(JSONObject booking) {
+        long millis = booking.optLong("arriveBy");
+        return millis == 0 ? "" : "\n" + arriveByLabel(millis);
     }
 
     static String dateTime(long millis) {

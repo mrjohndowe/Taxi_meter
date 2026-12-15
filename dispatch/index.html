@@ -82,6 +82,7 @@
       <label>Pickup address<input name="pickup" maxlength="300" required></label>
       <label>Destination (optional)<input name="destination" maxlength="300"></label>
       <label>Pickup date and time (local)<input type="datetime-local" name="time" required></label>
+      <label>Arrive at destination by (optional, local)<input type="datetime-local" name="arriveBy"></label>
       <label>Estimated drive in minutes<input type="number" name="drive" min="1" max="1440" required></label>
       <div class="dialog-actions"><button class="button secondary close" type="button">Close</button><button class="button primary" type="submit">Send booking</button></div>
       <p id="booking-error" class="error" role="alert" hidden></p>

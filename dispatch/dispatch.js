@@ -179,12 +179,13 @@ async function refresh() {
 
 async function refreshBookings(config) {
   try {
-    const rows = await authorized("/rest/v1/dispatch_bookings?select=driver_id,pickup_at,created_at,delivered_at&order=created_at.desc&limit=10");
+    const rows = await authorized("/rest/v1/dispatch_bookings?select=driver_id,pickup_at,arrive_by,created_at,delivered_at&order=created_at.desc&limit=10");
     if (project !== config) return;
     el("booking-deliveries").replaceChildren(...rows.map((booking) => {
       const driver = roster.find((entry) => entry.id === booking.driver_id);
       const time = new Date(booking.pickup_at).toLocaleString();
-      return node("li", "", `${driver?.name ?? "Driver"} · ${time} · ${booking.delivered_at ? "Delivered to phone" : "Waiting for driver"}`);
+      const arrival = booking.arrive_by ? ` · Arrive by ${new Date(booking.arrive_by).toLocaleString()}` : "";
+      return node("li", "", `${driver?.name ?? "Driver"} · ${time}${arrival} · ${booking.delivered_at ? "Delivered to phone" : "Waiting for driver"}`);
     }));
     message(el("booking-status"), rows.length ? "" : "No bookings sent yet.");
   } catch {
@@ -208,12 +209,19 @@ bookingForm.addEventListener("submit", async (event) => {
   const date = new Date(data.get("time"));
   const customer = data.get("customer").trim();
   const pickup = data.get("pickup").trim();
+  const destination = data.get("destination").trim();
+  const arriveBy = data.get("arriveBy") ? new Date(data.get("arriveBy")) : null;
   if (!customer || !pickup || !Number.isFinite(date.getTime()) || date <= new Date()) {
     message(el("booking-error"), "Enter the customer name, pickup address, and a future pickup time.");
     return;
   }
+  if (arriveBy && (!destination || !Number.isFinite(arriveBy.getTime()) || arriveBy <= date)) {
+    message(el("booking-error"), "Enter a destination and an arrival deadline after pickup.");
+    return;
+  }
   const fields = { p_driver_id: data.get("driver"), p_customer: customer, p_phone: data.get("phone").trim(),
-    p_pickup: pickup, p_destination: data.get("destination").trim(), p_pickup_at: date.toISOString(), p_drive_minutes: Number(data.get("drive")) };
+    p_pickup: pickup, p_destination: destination, p_pickup_at: date.toISOString(),
+    p_drive_minutes: Number(data.get("drive")), p_arrive_by: arriveBy?.toISOString() ?? null };
   const fingerprint = JSON.stringify(fields);
   if (bookingAttempt?.fingerprint !== fingerprint) bookingAttempt = { fingerprint, id: crypto.randomUUID() };
   event.submitter.disabled = true;
