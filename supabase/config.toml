@@ -1,0 +1,5 @@
+# Local project identifier; specify the hosted project with --project-ref when deploying.
+project_id = "taximeter"
+
+[functions.public-booking]
+verify_jwt = false

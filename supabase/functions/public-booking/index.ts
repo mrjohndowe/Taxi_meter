@@ -8,7 +8,15 @@ Deno.serve(async(req)=>{
   if (req.method==="OPTIONS") return new Response(null,{headers:cors});
   if(req.method!=="POST") return respond({error:"Method not allowed"},405);
   const verifySecret=Deno.env.get("TURNSTILE_SECRET_KEY");
-  const serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const keyName = Deno.env.get("PUBLIC_BOOKING_SECRET_KEY_NAME") || "default";
+  let serviceKey: string | undefined;
+  try {
+    const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
+    const candidate = Object.hasOwn(secretKeys, keyName) ? secretKeys[keyName] : undefined;
+    if (typeof candidate === "string" && candidate.startsWith("sb_secret_")) serviceKey = candidate;
+  } catch {
+    // Never log the dictionary or any secret values.
+  }
   const url=Deno.env.get("SUPABASE_URL");
   if(!verifySecret||!serviceKey||!url) return respond({error:"Online booking is not configured"},503);
   try {
@@ -22,7 +30,7 @@ Deno.serve(async(req)=>{
     const verification=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:new URLSearchParams({secret:verifySecret,response:body.captcha}),signal:AbortSignal.timeout(8000)});
     const check=await verification.json();
     if(!check.success||check.hostname!==new URL(origin).hostname||check.action!=="ride_booking") return respond({error:"Complete the security check again"},400);
-    const rpc=await fetch(url+"/rest/v1/rpc/submit_public_dispatch_booking",{method:"POST",headers:{apikey:serviceKey,Authorization:"Bearer "+serviceKey,"Content-Type":"application/json"},body:JSON.stringify({
+    const rpc=await fetch(url+"/rest/v1/rpc/submit_public_dispatch_booking",{method:"POST",headers:{apikey:serviceKey,"Content-Type":"application/json"},body:JSON.stringify({
       p_link:body.link,p_submission:body.submission,p_customer:body.customer,p_phone:body.phone,p_pickup:body.pickup,p_destination:body.destination,p_pickup_at:body.pickup_at,p_arrive_by:body.arrive_by,p_passengers:body.passengers,p_notes:body.notes,p_call_consent:body.call_consent
     }),signal:AbortSignal.timeout(8000)});
     if(!rpc.ok) return respond({error:"Booking could not be accepted. Check the details or contact dispatch."},400);
