@@ -180,20 +180,23 @@ public final class DispatchSharingService extends Service implements LocationLis
                 JSONObject request = Meter.object("p_token", pairing.token);
                 JSONArray incoming;
                 boolean verified;
+                boolean useEvents = false;
                 try {
-                    incoming = new JSONArray(pairing.call("dispatch_booking_inbox", request));
+                    incoming = new JSONArray(pairing.call("dispatch_booking_event_inbox", request));
+                    useEvents = true;
                     verified = true;
                 } catch (FileNotFoundException missingInbox) {
-                    incoming = new JSONArray(pairing.call("pending_dispatch_bookings", request));
-                    verified = incoming.length() > 0;
+                    try { incoming = new JSONArray(pairing.call("dispatch_booking_inbox", request)); verified = true; }
+                    catch (FileNotFoundException legacyInbox) { incoming = new JSONArray(pairing.call("pending_dispatch_bookings", request)); verified = incoming.length() > 0; }
                 }
                 JSONArray batch = incoming;
+                boolean eventProtocol = useEvents;
                 boolean pairingVerified = verified;
                 handler.post(() -> {
                     if (!sharing) return;
                     bookingConnected = pairingVerified;
                     JSONArray accepted;
-                    try { accepted = DispatchBookings.receive(this, batch); }
+                    try { accepted = eventProtocol ? DispatchBookings.receiveEvents(this, batch) : DispatchBookings.receive(this, batch); }
                     catch (IllegalStateException error) {
                         checkingBookings = false;
                         bookingStatus = "The pickup queue could not be opened.";
@@ -209,7 +212,7 @@ public final class DispatchSharingService extends Service implements LocationLis
                     }
                     INBOX.execute(() -> {
                         String result = "Booking received and confirmed";
-                        try { pairing.call("ack_dispatch_bookings", Meter.object("p_token", pairing.token, "p_ids", accepted)); }
+                        try { pairing.call(eventProtocol ? "ack_dispatch_booking_events" : "ack_dispatch_bookings", Meter.object("p_token", pairing.token, "p_ids", accepted)); }
                         catch (IOException error) { result = "Booking saved. Retrying delivery confirmation."; }
                         String updatedStatus = result;
                         handler.post(() -> {

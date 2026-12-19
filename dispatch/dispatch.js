@@ -114,6 +114,7 @@ async function refreshAccount() {
   if (project !== config) return;
   account = profile;
   el("connect").hidden = true;
+  el("public-booking").hidden = true;
   el("sign-out").hidden = false;
   el("account-setup").hidden = Boolean(account.role);
   el("driver-account").hidden = account.role !== "driver";
@@ -255,6 +256,7 @@ function signOut(reason = "") {
   bookingAttempt = null;
   bookingForm.reset();
   el("booking-deliveries").replaceChildren();
+  el("public-requests").replaceChildren(); el("public-link").value=""; el("public-link-label").hidden=true; showAiSecret(null);
   removing = null;
   keyChange = null;
   keyListRequest++;
@@ -267,6 +269,7 @@ function signOut(reason = "") {
   el("driver-keys").hidden = true;
   el("sign-out").hidden = true;
   el("connect").hidden = false;
+  el("public-booking").hidden = false;
   message(el("login-error"), reason);
 }
 
@@ -413,6 +416,7 @@ async function refresh() {
     if (project !== config) return;
     roster = rows;
     refreshBookings(config);
+    refreshPublicRequests(config);
     el("sync").textContent = `Updated at ${new Intl.DateTimeFormat(undefined, { timeStyle: "medium" }).format(new Date())}`;
   } catch {
     if (project === config) el("sync").textContent = "Connection interrupted. Retrying…";
@@ -428,11 +432,12 @@ async function refresh() {
 async function refreshBookings(config) {
   const requestId = ++bookingListRequest;
   try {
-    const rows = await authorized(`/rest/v1/dispatch_bookings?select=id,driver_id,customer,pickup_at,arrive_by,created_at,delivered_at&order=created_at.desc,id.desc&limit=11&offset=${bookingPage * 10}`);
+    const rows = await authorized(`/rest/v1/dispatch_bookings?select=id,driver_id,customer,phone,pickup,destination,drive_minutes,revision,pickup_at,arrive_by,created_at,delivered_at&order=created_at.desc,id.desc&limit=11&offset=${bookingPage * 10}`);
     if (project !== config || requestId !== bookingListRequest) return;
     if (!rows.length && bookingPage > 0) {
       bookingPage--;
       refreshBookings(config);
+    refreshPublicRequests(config);
       return;
     }
     el("newer-bookings").hidden = bookingPage === 0;
@@ -453,7 +458,9 @@ async function refreshBookings(config) {
         message(el("remove-booking-error"), "");
         el("remove-booking-dialog").showModal();
       });
-      entry.append(remove);
+      const edit = node("button", "button secondary", "Edit");
+      edit.addEventListener("click", () => openExistingBooking(booking));
+      entry.append(edit, remove);
       return entry;
     }));
     message(el("booking-status"), rows.length ? "" : "No bookings sent yet.");
@@ -477,6 +484,7 @@ el("remove-booking-form").addEventListener("submit", async (event) => {
     removingBooking = null;
     el("remove-booking-dialog").close();
     refreshBookings(config);
+    refreshPublicRequests(config);
   } catch (error) {
     if (project === config) message(el("remove-booking-error"), error.message);
   } finally {
@@ -542,7 +550,7 @@ bookingForm.addEventListener("submit", async (event) => {
   const pickup = data.get("pickup").trim();
   const destination = data.get("destination").trim();
   const arriveBy = data.get("arriveBy") ? new Date(data.get("arriveBy")) : null;
-  if (!customer || !pickup || !Number.isFinite(date.getTime()) || date <= new Date()) {
+  if (!customer || !pickup || !Number.isFinite(date.getTime()) || (!editingDispatchBooking && date <= new Date())) {
     message(el("booking-error"), "Enter the customer name, pickup address, and a future pickup time.");
     return;
   }
@@ -558,13 +566,15 @@ bookingForm.addEventListener("submit", async (event) => {
   event.submitter.disabled = true;
   message(el("booking-error"), "");
   try {
-    await authorized("/rest/v1/rpc/send_dispatch_booking", { method: "POST", body: { p_id: bookingAttempt.id, ...fields } });
+    if(editingDispatchBooking) await rpc("edit_dispatch_booking",{p_id:editingDispatchBooking.id,p_revision:editingDispatchBooking.revision,...fields});
+    else await authorized("/rest/v1/rpc/send_dispatch_booking", { method: "POST", body: { p_id: bookingAttempt.id, ...fields } });
     if (project !== config) return;
     bookingAttempt = null;
     bookingForm.reset();
     el("booking-dialog").close();
     bookingPage = 0;
     refreshBookings(config);
+    refreshPublicRequests(config);
   } catch (error) {
     if (project === config) message(el("booking-error"), error.message);
   } finally {
@@ -766,3 +776,154 @@ el("remove-form").addEventListener("submit", async (event) => {
 });
 
 for (const button of document.querySelectorAll(".close")) button.addEventListener("click", () => button.closest("dialog").close());
+
+const publicForm = el("public-booking-form");
+let guestAttempt = null;
+let captchaWidget = null;
+let captchaToken = "";
+function guestPhone(value) {
+  const phone = value.replace(/[^\d+]/g,"");
+  return /^\d{10}$/.test(phone) ? "+1"+phone : phone;
+}
+function guestStatus(message) { el("public-booking-status").textContent = message; }
+async function loadGuestCompanies() {
+  try {
+    const config = projectSettings();
+    const companies = await request(config,"/rest/v1/rpc/dispatch_public_companies",{method:"POST",body:{}});
+    publicForm.elements.company.replaceChildren(new Option("Choose your taxi company",""),...companies.map(c=>new Option(c.name,c.link)));
+    const chosen = new URLSearchParams(location.search).get("company");
+    if(companies.some(c=>c.link===chosen)) publicForm.elements.company.value=chosen;
+    if(!companies.length) guestStatus("No companies currently accept online bookings.");
+    const sitekey=document.querySelector('meta[name="dispatch-turnstile-site-key"]').content;
+    if(!sitekey){ guestStatus("Online booking security is not configured. Contact dispatch."); return; }
+    const script=document.createElement("script");
+    script.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.onload=()=>{
+      captchaWidget=window.turnstile.render("#public-captcha",{sitekey,action:"ride_booking",callback:token=>{captchaToken=token;publicForm.querySelector('button[type="submit"]').disabled=false;},"expired-callback":()=>{captchaToken="";publicForm.querySelector('button[type="submit"]').disabled=true;},"error-callback":()=>{captchaToken="";publicForm.querySelector('button[type="submit"]').disabled=true;guestStatus("Security check failed. Reload and try again.");}});
+    };
+    script.onerror=()=>guestStatus("Security check could not load. Try again later.");
+    document.head.append(script);
+  } catch(error){guestStatus(error.message);}
+}
+publicForm.addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(!captchaToken)return;
+  const f=new FormData(publicForm);
+  const date=value=>value?new Date(value).toISOString():null;
+  const details={link:f.get("company"),customer:f.get("customer").trim(),phone:guestPhone(f.get("phone")),pickup:f.get("pickup").trim(),destination:f.get("destination").trim(),pickup_at:date(f.get("pickupAt")),arrive_by:date(f.get("arriveBy")),passengers:Number(f.get("passengers")),notes:f.get("notes").trim(),call_consent:f.has("callConsent")};
+  if(!/^\+[1-9]\d{7,14}$/.test(details.phone)){guestStatus("Enter a valid phone number with country code.");return;}
+  const fingerprint=JSON.stringify(details);
+  if(guestAttempt?.fingerprint!==fingerprint)guestAttempt={fingerprint,id:crypto.randomUUID()};
+  event.submitter.disabled=true;
+  try {
+    const config=projectSettings();
+    const response=await fetch(config.url+"/functions/v1/public-booking",{method:"POST",headers:{apikey:config.key,"Content-Type":"application/json"},body:JSON.stringify({...details,submission:guestAttempt.id,captcha:captchaToken}),signal:AbortSignal.timeout(15000)});
+    const result=await response.json();
+    if(!response.ok)throw new Error(result.error||"Booking unavailable.");
+    publicForm.reset();guestAttempt=null;
+    guestStatus("Request received. Reference: "+result.booking_id+". This is not yet a confirmed ride.");
+  } catch(error){guestStatus(error.message);}
+  finally{captchaToken="";if(captchaWidget!==null) window.turnstile.reset(captchaWidget);}
+});
+loadGuestCompanies();
+
+
+let selectedRequest = null;
+let editingDispatchBooking = null;
+const reviewForm=el("public-review-form");
+const rpc=(name,body={})=>authorized("/rest/v1/rpc/"+name,{method:"POST",body});
+const statusAdmin=value=>{el("public-admin-status").textContent=value;};
+async function refreshPublicRequests(config) {
+  if(account?.role!=="dispatcher"||!config)return;
+  try {
+    const requests=await authorized("/rest/v1/dispatch_ride_requests?select=*&state=eq.pending&order=created_at.desc&limit=50");
+    if(project!==config)return;
+    el("public-requests").replaceChildren(...requests.map(ride=>{
+      const li=node("li","");
+      li.append(node("span","",ride.customer+" | "+ride.pickup+" | "+(ride.pickup_at?new Date(ride.pickup_at).toLocaleString():"ASAP")+" | "+ride.verification_status));
+      const button=node("button","button secondary","Review");
+      button.addEventListener("click",()=>openPublicReview(ride));
+      li.append(button);
+      return li;
+    }));
+  } catch {if(project===config)statusAdmin("Online requests unavailable. Check Supabase migrations.");}
+}
+function openPublicReview(ride) {
+  selectedRequest=ride;
+  reviewForm.reset();
+  for(const name of ["customer","phone","pickup","destination"])reviewForm.elements[name].value=ride[name];
+  reviewForm.elements.time.value=ride.pickup_at?localDateTime(ride.pickup_at):"";
+  reviewForm.elements.latitude.value=ride.pickup_lat??"";
+  reviewForm.elements.longitude.value=ride.pickup_lon??"";
+  reviewForm.elements.driver.replaceChildren(new Option("Choose a driver",""),...roster.map(d=>new Option(d.name,d.id)));
+  el("review-details").textContent="Passengers: "+ride.passengers+" | "+(ride.arrive_by?"Arrive by "+new Date(ride.arrive_by).toLocaleString()+" | ":"")+(ride.notes||"No special instructions")+" | Verification: "+ride.verification_status;
+  el("review-status").textContent="";
+  el("public-review-dialog").showModal();
+}
+async function reviewAction(action) {
+  if(!selectedRequest||!reviewForm.reportValidity())return;
+  const r=selectedRequest, config=project;
+  const buttons=[...reviewForm.querySelectorAll("button")];buttons.forEach(b=>b.disabled=true);
+  try {
+    const f=reviewForm.elements;
+    const fields={p_id:r.id,p_revision:r.revision};
+    const edited={p_customer:f.customer.value.trim(),p_phone:guestPhone(f.phone.value),p_pickup:f.pickup.value.trim(),p_destination:f.destination.value.trim(),p_pickup_at:f.time.value?new Date(f.time.value).toISOString():null};
+    if(action==="save"){
+      await rpc("edit_dispatch_ride_request",{...fields,...edited});
+    }else if(action==="cancel"){
+      if(!confirm("Cancel this request?"))return;
+      await rpc("cancel_dispatch_ride_request",fields);
+    }else{
+      const dirty=edited.p_customer!==r.customer||edited.p_phone!==r.phone||edited.p_pickup!==r.pickup||edited.p_destination!==r.destination|| (edited.p_pickup_at?Date.parse(edited.p_pickup_at):null)!==(r.pickup_at?Date.parse(r.pickup_at):null);
+      if(dirty)throw new Error("Save your changes before dispatching.");
+      if(!confirm("Confirm this customer has verified the ride?"))return;
+      if(action==="auto"){
+        if(!f.latitude.value||!f.longitude.value||!f.trip.value)throw new Error("Enter verified coordinates and a trip duration.");
+        const driver=await rpc("review_and_auto_assign",{...fields,p_lat:Number(f.latitude.value),p_lon:Number(f.longitude.value),p_trip_minutes:Number(f.trip.value)});
+        if(!driver)statusAdmin("Confirmed; no eligible driver. Review the pending request to assign manually.");
+        else statusAdmin("Confirmed and assigned to the best eligible driver.");
+      }else{
+        if(!f.driver.value||!f.drive.value)throw new Error("Choose a driver and pickup travel time.");
+        await rpc("dispatch_reviewed_ride_request",{...fields,p_driver_id:f.driver.value,p_drive_minutes:Number(f.drive.value)});
+      }
+    }
+    if(project===config){el("public-review-dialog").close();await refreshPublicRequests(config);refreshBookings(config);}
+  }catch(error){el("review-status").textContent=error.message;}
+  finally{buttons.forEach(b=>b.disabled=false);}
+}
+for(const [id,action] of [["save-public-request","save"],["cancel-public-request","cancel"],["auto-public-request","auto"],["dispatch-public-request","manual"]])el(id).addEventListener("click",()=>reviewAction(action));
+for(const enabled of [true,false]) el(enabled?"enable-public-bookings":"disable-public-bookings").addEventListener("click",async()=>{
+  try {
+    const link=await rpc("set_dispatch_public_booking",{p_enabled:enabled});
+    el("public-link-label").hidden=!link;el("public-link").value="";
+    if(link){const url=new URL(location.href);url.hash="";url.search="";url.searchParams.set("company",link);el("public-link").value=url.toString();}
+    statusAdmin(enabled?"Online bookings enabled. Share your link.":"Online booking link disabled.");
+  }catch(error){statusAdmin(error.message);}
+});
+async function refreshAiKeys() {
+  const keys=await rpc("list_dispatch_ai_keys");
+  el("ai-key-list").replaceChildren(...keys.map(k=>{
+    const li=node("li","");li.append(node("span","",k.label+(k.revoked_at?" (revoked)":"")));
+    if(!k.revoked_at){const button=node("button","button danger","Revoke");button.type="button";button.onclick=async()=>{if(!confirm("Revoke this AI key?"))return;try{await rpc("revoke_dispatch_ai_key",{p_id:k.id});await refreshAiKeys();}catch(e){el("ai-keys-status").textContent=e.message;}};li.append(button);}
+    return li;
+  }));
+}
+function showAiSecret(secret){el("ai-secret").value=secret||"";el("ai-secret-label").hidden=!secret;}
+el("manage-ai-keys").onclick=async()=>{showAiSecret(null);el("ai-keys-dialog").showModal();try{await refreshAiKeys();}catch(e){el("ai-keys-status").textContent=e.message;}};
+el("ai-keys-dialog").addEventListener("close",()=>showAiSecret(null));
+el("ai-keys-form").onsubmit=async e=>{e.preventDefault();try{const label=e.target.elements.label.value.trim();if(!label)throw new Error("Enter a label.");showAiSecret(await rpc("create_dispatch_ai_key",{p_label:label}));await refreshAiKeys();}catch(error){el("ai-keys-status").textContent=error.message;}};
+for(const enabled of [true,false])el(enabled?"rotate-verifier":"revoke-verifier").onclick=async()=>{if(!confirm(enabled?"Replace the current verifier credential?":"Revoke the verifier credential?"))return;try{showAiSecret(await rpc("rotate_dispatch_verifier",{p_enabled:enabled}));el("ai-keys-status").textContent=enabled?"Store the verifier key securely.":"Verifier disabled.";}catch(e){el("ai-keys-status").textContent=e.message;}};
+
+function openExistingBooking(booking) {
+  editingDispatchBooking=booking;
+  bookingForm.reset();
+  bookingForm.querySelector("h2").textContent="Edit pickup booking";
+  bookingForm.querySelector('button[type="submit"]').textContent="Save booking";
+  const f=bookingForm.elements;
+  f.driver.replaceChildren(new Option("Choose driver",""),...roster.map(d=>new Option(d.name,d.id)));
+  f.driver.value=booking.driver_id;
+  for(const name of ["customer","phone","pickup","destination"])f[name].value=booking[name]??"";
+  f.time.value=localDateTime(booking.pickup_at);f.arriveBy.value=booking.arrive_by?localDateTime(booking.arrive_by):"";f.drive.value=booking.drive_minutes;
+  message(el("booking-error"),"");el("booking-dialog").showModal();
+}
+el("booking-dialog").addEventListener("close",()=>{if(editingDispatchBooking) bookingForm.reset();editingDispatchBooking=null;bookingForm.querySelector("h2").textContent="Send pickup booking";bookingForm.querySelector('button[type="submit"]').textContent="Send booking";});

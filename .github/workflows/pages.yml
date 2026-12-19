@@ -35,6 +35,7 @@ jobs:
         env:
           PROJECT_URL: ${{ secrets.DISPATCH_SUPABASE_URL }}
           PUBLISHABLE_KEY: ${{ secrets.DISPATCH_SUPABASE_PUBLISHABLE_KEY }}
+          TURNSTILE_SITE_KEY: ${{ vars.DISPATCH_TURNSTILE_SITE_KEY }}
         shell: python
         run: |
           from html import escape
@@ -49,7 +50,7 @@ jobs:
 
           target = Path("dispatch/index.html")
           page = target.read_text(encoding="utf-8")
-          for name, value in {"dispatch-supabase-url": url, "dispatch-supabase-publishable-key": key}.items():
+          for name, value in {"dispatch-supabase-url": url, "dispatch-supabase-publishable-key": key, "dispatch-turnstile-site-key": os.environ.get("TURNSTILE_SITE_KEY", "")}.items():
               placeholder = f'<meta name="{name}" content="">'
               if page.count(placeholder) != 1:
                   raise SystemExit(f"Missing or duplicate dispatch configuration field {name}.")

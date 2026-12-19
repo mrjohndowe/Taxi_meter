@@ -55,6 +55,69 @@ final class DispatchBookings {
         return accepted;
     }
 
+    // Event IDs, not booking IDs, are acknowledged. A retry cannot overwrite
+    // a newer booking or re-add a removed ride.
+    static JSONArray receiveEvents(Context context, JSONArray incoming) {
+        SharedPreferences prefs = BookingReminder.preferences(context);
+        JSONArray queue = Bookings.readQueue(prefs);
+        Set<String> seen = new HashSet<>(prefs.getStringSet(RECEIPTS, Collections.emptySet()));
+        Set<String> events = new HashSet<>(prefs.getStringSet("dispatchEventReceipts", Collections.emptySet()));
+        for (int i = 0; i < queue.length(); i++) seen.add(queue.optJSONObject(i).optString("id"));
+        JSONArray accepted = new JSONArray();
+        Set<String> changed = new HashSet<>();
+        for (int i = 0; i < incoming.length(); i++) {
+            try {
+                JSONObject event = incoming.getJSONObject(i);
+                String eventId = event.getString("event_id");
+                String id = event.getString("booking_id");
+                if (events.contains(eventId)) { accepted.put(eventId); continue; }
+                int index = -1;
+                for (int j = 0; j < queue.length(); j++) {
+                    if (id.equals(queue.optJSONObject(j).optString("id"))) { index = j; break; }
+                }
+                String operation = event.getString("operation");
+                if ("remove".equals(operation)) {
+                    if (index >= 0) queue.remove(index);
+                    seen.remove(id);
+                    changed.add(id);
+                } else if ("upsert".equals(operation)) {
+                    JSONObject row = event.getJSONObject("payload");
+                    JSONObject old = index >= 0 ? queue.getJSONObject(index) : null;
+                    int revision = row.optInt("revision", 1);
+                    // A completed local ride should not be resurrected by a retry
+                    // of its original delivery. A fresh assignment clears seen.
+                    if (old != null && old.optInt("dispatchRevision", 0) < revision || old == null && !seen.contains(id)) {
+                        JSONObject booking = Meter.object("id",id,"name",row.getString("customer"),
+                                "phone",row.optString("phone",""),"pickup",row.getString("pickup"),
+                                "destination",row.optString("destination",""),"driveMinutes",row.getInt("drive_minutes"),
+                                "pickupAt",parseTime(row.getString("pickup_at")),"receivedAt",parseTime(row.getString("created_at")),
+                                "arriveBy",row.isNull("arrive_by") ? 0 : parseTime(row.getString("arrive_by")),
+                                "pickedUp",old!=null&&old.optBoolean("pickedUp"),"dispatchRevision",revision,
+                                "passengers",row.optInt("passengers",1),"notes",row.optString("notes",""));
+                        queue.put(index < 0 ? queue.length() : index, booking);
+                        changed.add(id);
+                    }
+                    seen.add(id);
+                } else { continue; }
+                events.add(eventId);
+                accepted.put(eventId);
+            } catch (JSONException | DateTimeParseException error) {
+                Log.w("TaxiMeter", "Invalid dispatch event");
+                break; // keep order across retries
+            }
+        }
+        if (accepted.length()==0 || !prefs.edit().putString(BookingReminder.BOOKING_PREF,queue.toString())
+                .putStringSet(RECEIPTS,seen).putStringSet("dispatchEventReceipts",events).commit()) return new JSONArray();
+        for (String id : changed) BookingReminder.cancel(context,id);
+        for (int j=0;j<queue.length();j++) {
+            JSONObject booking=queue.optJSONObject(j);
+            if (changed.contains(booking.optString("id")) && !booking.optBoolean("pickedUp")) BookingReminder.schedule(context,booking);
+        }
+        if (!changed.isEmpty()) notifyDriver(context,-changed.size());
+        return accepted;
+    }
+
+
     private static long parseTime(String value) {
         return OffsetDateTime.parse(value).toInstant().toEpochMilli();
     }
@@ -67,7 +130,7 @@ final class DispatchBookings {
                 .putExtra("openBookings", true);
         PendingIntent action = PendingIntent.getActivity(context, 204, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         manager.notify(204, new Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_meter)
-                .setContentTitle(count == 1 ? "New dispatch booking" : count + " new dispatch bookings")
+                .setContentTitle(count < 0 ? "Dispatch schedule updated" : count == 1 ? "New dispatch booking" : count + " new dispatch bookings")
                 .setContentText("Open your pickup queue.").setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentIntent(action).setAutoCancel(true).build());
     }

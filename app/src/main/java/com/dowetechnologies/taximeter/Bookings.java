@@ -223,6 +223,8 @@ final class Bookings {
                 + (destination.isEmpty() ? "" : "\nDestination: " + destination)
                 + arrivalLine(booking)
                 + (!pickedUp && booking.optInt("driveMinutes") > 0 ? "\nLeave by: " + dateTime(BookingReminder.reminderAt(booking.optLong("pickupAt"), booking.optInt("driveMinutes"), "leave")) : ""), 16, MainActivity.WHITE, false), 0);
+        app.add(detail, app.text("Passengers: " + booking.optInt("passengers", 1), 15, MainActivity.WHITE, false), 8);
+        if (!booking.optString("notes").isEmpty()) app.add(detail, app.text("Instructions: " + booking.optString("notes"), 15, MainActivity.WHITE, false), 8);
         if (!phone.isEmpty()) app.add(detail, app.button("Call " + phone, false,
                 () -> launch(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone, null)))), 8);
         if (!pickedUp) app.add(detail, app.button("Directions to pickup", false,

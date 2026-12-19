@@ -1,0 +1,46 @@
+﻿import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {resolve} from 'node:path';
+const pkg=resolve(process.argv[2]||'node_modules/@electric-sql/pglite','dist');
+const {PGlite}=await import(pathToFileURL(resolve(pkg,'index.js')));
+const {pgcrypto}=await import(pathToFileURL(resolve(pkg,'contrib/pgcrypto.js')));
+const db=new PGlite({extensions:{pgcrypto}});
+const q=async(s,p=[])=>(await db.query(s,p)).rows;
+const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222';
+const d='33333333-3333-4333-8333-333333333333',other='44444444-4444-4444-8444-444444444444';
+const sub='55555555-5555-4555-8555-555555555555';
+const role=async(r,who='')=>{await db.exec('reset role');await q("select set_config('request.jwt.claim.sub',$1,false)",[who]);await db.exec('set role '+r);};
+try {
+ await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$; grant usage on schema auth to anon,authenticated,service_role;");
+ for (const f of ['dispatch.sql','dispatch-ai.sql','dispatch-public-intake.sql','dispatch-public-confirmation.sql']) await db.exec((await readFile(new URL(f,import.meta.url),'utf8')).replace(/^\uFEFF/,''));
+ await q('insert into auth.users values($1),($2)',[a,b]);
+ await q("insert into public.dispatch_companies(owner_id,name) values($1,'A'),($2,'B')",[a,b]);
+ await q("insert into public.dispatch_drivers(id,owner_id,name,token_hash,status,latitude,longitude,accuracy_m,updated_at) values($1,$2,'Near A',extensions.digest($3,'sha256'),'available',38.25,-104.6,10,now()),($4,$5,'Other company',extensions.digest($6,'sha256'),'available',38.26,-104.61,10,now())",[d,a,'a'.repeat(64),other,b,'b'.repeat(64)]);
+ await role('authenticated',a);
+ const [{link}]=await q('select public.set_dispatch_public_booking(true) link');
+ const [{key}]=await q('select public.rotate_dispatch_verifier(true) key');
+ await role('anon');
+ assert.deepEqual(await q('select * from public.dispatch_public_companies()'),[{link,name:'A'}]);
+ const submit="select public.submit_public_dispatch_booking($1,$2,'Guest','+12025550101','Pickup','Destination',now()+interval '1 hour',null,2,'Test',true) id";
+ await assert.rejects(q(submit,[link,sub]),{code:'42501'});
+ await role('service_role');
+ const [{id}]=await q(submit,[link,sub]);
+ assert.deepEqual(await q(submit,[link,sub]),[{id}]);
+ await role('anon');
+ assert.deepEqual(await q('select public.claim_dispatch_confirmation($1) job',[key]),[{job:null}]);
+ await assert.rejects(q('select public.claim_dispatch_confirmation($1)',['invalid']),{code:'42501'});
+ await db.exec('reset role');
+ await q("update public.dispatch_ride_requests set verification_due_at=now()-interval '1 minute' where id=$1",[id]);
+ await role('anon');
+ const [{job}]=await q('select public.claim_dispatch_confirmation($1) job',[key]);
+ assert.equal(job.id,id);
+ assert.deepEqual(await q('select public.claim_dispatch_confirmation($1) job',[key]),[{job:null}]);
+ const [{driver}]=await q("select public.finish_dispatch_confirmation($1,$2,$3,'confirmed',38.26,-104.61,15) driver",[key,id,job.claim]);
+ assert.equal(driver,d);
+ assert.deepEqual(await q('select id from public.dispatch_booking_inbox($1)',['a'.repeat(64)]),[{id}]);
+ assert.deepEqual(await q('select id from public.dispatch_booking_inbox($1)',['b'.repeat(64)]),[]);
+ await assert.rejects(q("select public.finish_dispatch_confirmation($1,$2,$3,'confirmed',38.26,-104.61,15)",[key,id,job.claim]),{code:'P0001'});
+ console.log('PASS: public isolation, 5-minute due gate, deduplicated claim, confirmation, nearest same-company driver, inbox.');
+} finally {await db.close();}
+

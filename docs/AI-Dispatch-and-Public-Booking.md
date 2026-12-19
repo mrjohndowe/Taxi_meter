@@ -1,0 +1,36 @@
+# Public booking, AI dispatch and booking revisions (1.4.3)
+ 
+## Deploy in a staging project first
+1. Apply the SQL files in this order: dispatch.sql (existing base), dispatch-ai.sql, dispatch-public-intake.sql, dispatch-public-confirmation.sql, dispatch-booking-revisions.sql. On an existing deployment apply only missing migrations; do not reset production data.
+2. Deploy the public-booking Supabase Edge Function with JWT verification disabled specifically for this function (it protects itself with mandatory server-verified Turnstile). E.g. supabase functions deploy public-booking --no-verify-jwt --project-ref YOUR_PROJECT_REF
+3. Configure Edge Function secrets PUBLIC_BOOKING_ORIGIN (the exact origin, e.g. https://mrjohndowe.github.io, without path or trailing slash) and TURNSTILE_SECRET_KEY. Supabase provides its URL and service-role secret in the function environment; keep the service-role key private.
+4. In GitHub Actions variables, set DISPATCH_TURNSTILE_SITE_KEY, the public Turnstile site key registered for the GitHub Pages hostname. Keep the existing DISPATCH_SUPABASE_URL and DISPATCH_SUPABASE_PUBLISHABLE_KEY secrets. Without Turnstile, online submissions fail closed.
+5. Deploy Pages. Sign in as dispatcher, enable public bookings, then share the generated link. The site also lists enabled companies. Public submissions create pending requests, not confirmed rides. Confirm, review, and assign them from the dispatch dashboard.
+6. Update every driver to Android 1.4.3 before relying on edits/removals/reassignment. Old apps ignore revisions. Driver pairing must be connected and sharing active; the new protocol polls events and acknowledges each event separately. Delivery is not driver acceptance or ride completion.
+ 
+## Verification provider (Wajo/Fo)
+Wajo's public help describes outbound calling and a Claude/Fo connector, but does not document a generic outbound REST call + completion webhook contract. No fictitious Wajo endpoint is used. Automatic calls are NOT active out of the box.
+ 
+A supported business agent or provider integration should call the dedicated verifier RPCs below from a secure scheduler/worker, typically every minute. A consented request becomes claimable five minutes after submission; no consent means manual review. Claim one job, call the provided phone number once, identify the company and AI, disclose recording if applicable, verify their ride, respect opt-outs and record only one outcome. Do not call if the customer changed or withdrew consent. Use a provider that supports idempotency and status callbacks; do not automatically retry uncertain calls. A claimed job is deliberately not auto-reclaimed (avoid duplicate calls); dispatchers can handle it manually. Never send a service-role key to the phone provider.
+ 
+Set up a verifier key using the dashboard. Store it server-side and use it as p_key, not the publishable key. Rotate/revoke in dispatcher settings. A successful confirmation can assign the nearest eligible driver when independently verified pickup coordinates and trip duration are provided; without them the confirmed ride stays pending for manual dispatch. The current ranking uses straight-line distance, a conservative 20 mph estimate and a scheduling buffer, not a road routing service. It checks live GPS freshness, pairing, current availability, company ownership and overlapping bookings. The estimate cannot guarantee an actual arrival time. ASAP rides are scheduled with travel and buffer time. Use a routing provider in future for genuine road ETA. There is no automatic driver-acceptance timeout/reassignment yet.
+ 
+## RPC API
+Base URL: https://YOUR_PROJECT.supabase.co/rest/v1/rpc
+Method: POST, Content-Type: application/json, apikey: YOUR_PUBLISHABLE_KEY.
+Privileged dispatcher actions also require Authorization: Bearer SUPABASE_USER_ACCESS_TOKEN. AI/verification RPCs use their own scoped secret in p_key. Invoke only server-side; never put these secrets in public Pages or URLs.
+ 
+| Function | Body fields |
+| --- | --- |
+| dispatch_ai_drivers | p_key |
+| dispatch_ai_book | p_key, p_id (client UUID, reuse for retries), p_driver_id, p_customer, p_phone, p_pickup, p_destination, p_pickup_at (ISO 8601), p_drive_minutes, p_arrive_by (nullable) |
+| dispatch_ai_find_bookings | p_key, p_query (name, phone or UUID; empty lists up to 50) |
+| dispatch_ai_edit_booking | p_key, p_id, p_revision (from search), p_driver_id, p_customer, p_phone, p_pickup, p_destination, p_pickup_at, p_drive_minutes, p_arrive_by |
+| dispatch_ai_booking_status | p_key, p_id |
+| claim_dispatch_confirmation | p_key (dedicated verifier key) |
+| finish_dispatch_confirmation | p_key, p_id, p_claim (from claim), p_result (confirmed, no_answer, declined), p_lat, p_lon, p_trip_minutes (nullable; verified values only) |
+ 
+Claim returns null when nothing is due. Confirmation returns a UUID of the selected driver or null if kept pending. Do not infer actual call success from a database acknowledgment. Only authenticated dispatchers may cancel/delete via their dashboard; the verifier cannot edit bookings or clear another company's queue. A company AI credential can edit existing dispatched bookings on the company's behalf.
+ 
+## Testing
+Run the three *.test.mjs files in an isolated local PGlite installation, passing the path to @electric-sql/pglite as the first CLI argument. Tests do not access the live project and use fake customers. Before going live test the Edge Function with a configured Turnstile site, complete a sample booking on Pages, and verify an actual driver's updated Android app receives, updates, and removes a sample booking. Do not call real customers during tests.

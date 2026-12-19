@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="dispatch-supabase-url" content="">
   <meta name="dispatch-supabase-publishable-key" content="">
+  <meta name="dispatch-turnstile-site-key" content="">
   <title>Taxi Meter Dispatch</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
   <link rel="stylesheet" href="styles.css">
@@ -18,6 +19,27 @@
     <button id="sign-out" class="button secondary" hidden>Sign out</button>
   </header>
   <main>
+    <section id="public-booking" class="setup">
+      <h1>Book a ride</h1>
+      <p>Choose a company and send your pickup request. Your ride is not confirmed until dispatch verifies it.</p>
+      <form id="public-booking-form">
+        <label>Taxi company<select name="company" required><option value="">Loading companies...</option></select></label>
+        <label>Your name<input name="customer" autocomplete="name" maxlength="100" required></label>
+        <label>Phone number (including country code)<input name="phone" type="tel" autocomplete="tel" placeholder="+17195550123" maxlength="25" required></label>
+        <label>Pickup address<input name="pickup" maxlength="300" required></label>
+        <label>Destination<input name="destination" maxlength="300" required></label>
+        <label>Pickup time (leave blank for ASAP)<input name="pickupAt" type="datetime-local"></label>
+        <label>Arrive by (optional)<input name="arriveBy" type="datetime-local"></label>
+        <label>Passengers<input name="passengers" type="number" min="1" max="8" value="1" required></label>
+        <label>Special instructions<textarea name="notes" maxlength="500" rows="3"></textarea></label>
+        <label><span><input type="checkbox" name="callConsent" style="width:auto"> I agree to receive an automated AI confirmation call about this booking at the number I provided. The call may be recorded.</span></label>
+        <div id="public-captcha"></div>
+        <button class="button primary" type="submit" disabled>Request ride</button>
+        <p id="public-booking-status" role="status"></p>
+      </form>
+      <a href="#connect">Dispatcher or driver sign-in</a>
+    </section>
+
     <section id="connect" class="setup">
       <h1>Dispatch sign-in</h1>
       <p>Connect to your fleet’s Supabase project.</p>
@@ -76,6 +98,18 @@
           <p id="map-message" role="status">Waiting for a driver to share a GPS fix.</p>
         </div>
       </div>
+      <section class="setup" aria-labelledby="public-management-title">
+        <h2 id="public-management-title">Online ride requests</h2>
+        <div class="dialog-actions">
+          <button id="enable-public-bookings" class="button primary">Enable / get booking link</button>
+          <button id="disable-public-bookings" class="button secondary">Disable booking link</button>
+          <button id="manage-ai-keys" class="button secondary">AI / verification keys</button>
+        </div>
+        <label id="public-link-label" hidden>Public booking link<input id="public-link" readonly></label>
+        <p id="public-admin-status" role="status"></p>
+        <ul id="public-requests"></ul>
+      </section>
+
       <section class="setup" aria-labelledby="bookings-title">
         <h2 id="bookings-title">Recent booking deliveries</h2>
         <p id="booking-status" role="status"></p>
@@ -167,5 +201,42 @@
       <p id="remove-error" class="error" role="alert" hidden></p>
     </form>
   </dialog>
+  <dialog id="public-review-dialog">
+    <form id="public-review-form">
+      <h2>Review ride request</h2>
+      <label>Customer<input name="customer" maxlength="100" required></label>
+      <label>Phone<input name="phone" required></label>
+      <label>Pickup<input name="pickup" maxlength="300" required></label>
+      <label>Destination<input name="destination" maxlength="300" required></label>
+      <label>Scheduled pickup (blank for ASAP)<input name="time" type="datetime-local"></label>
+      <p id="review-details"></p>
+      <div class="dialog-actions"><button type="button" id="save-public-request" class="button primary">Save changes</button><button type="button" class="button secondary close">Close</button></div>
+      <hr>
+      <h3>Confirm and assign</h3>
+      <p>After confirming with the customer, enter verified pickup coordinates and trip duration to select the nearest eligible driver, or choose a driver manually.</p>
+      <label>Pickup latitude<input name="latitude" type="number" min="-90" max="90" step="any"></label>
+      <label>Pickup longitude<input name="longitude" type="number" min="-180" max="180" step="any"></label>
+      <label>Estimated trip duration in minutes<input name="trip" type="number" min="1" max="1440" step="1"></label>
+      <button type="button" id="auto-public-request" class="button primary">Confirm and auto-assign</button>
+      <label>Manual driver<select name="driver"></select></label>
+      <label>Drive to pickup in minutes<input name="drive" type="number" min="1" max="1440"></label>
+      <div class="dialog-actions"><button type="button" id="dispatch-public-request" class="button secondary">Confirm and send manually</button><button type="button" id="cancel-public-request" class="button danger">Cancel request</button></div>
+      <p id="review-status" role="status"></p>
+    </form>
+  </dialog>
+  <dialog id="ai-keys-dialog">
+    <form id="ai-keys-form">
+      <h2>AI and phone verification keys</h2>
+      <p>AI keys can create and edit your company's bookings. Verification keys can only claim and confirm consented calls.</p>
+      <label>AI key label<input name="label" maxlength="100" placeholder="Booking agent"></label>
+      <button type="submit" class="button primary">Create AI key</button>
+      <ul id="ai-key-list"></ul>
+      <div class="dialog-actions"><button id="rotate-verifier" type="button" class="button secondary">Create / rotate verifier key</button><button id="revoke-verifier" type="button" class="button danger">Revoke verifier key</button></div>
+      <label id="ai-secret-label" hidden>Copy this secret now; it is shown once<textarea id="ai-secret" readonly rows="3"></textarea></label>
+      <p id="ai-keys-status" role="status"></p>
+      <button class="button secondary close" type="button">Done</button>
+    </form>
+  </dialog>
+
 </body>
 </html>

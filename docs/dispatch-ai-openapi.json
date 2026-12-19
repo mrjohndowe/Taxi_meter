@@ -1,0 +1,458 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Taxi Meter Company Dispatch RPC API",
+    "version": "1.4.3",
+    "description": "Replace the server URL with your Supabase project. Use a publishable key in the apikey header and the company secret as p_key. Verifier methods require a separate verifier credential. Do not expose secret keys in public clients."
+  },
+  "servers": [
+    {
+      "url": "https://YOUR_PROJECT.supabase.co/rest/v1/rpc"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "publishableKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "apikey"
+      }
+    }
+  },
+  "security": [
+    {
+      "publishableKey": []
+    }
+  ],
+  "paths": {
+    "/dispatch_ai_drivers": {
+      "post": {
+        "operationId": "dispatch_ai_drivers",
+        "summary": "List paired company drivers",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "p_key": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "Company AI key"
+                  }
+                },
+                "required": [
+                  "p_key"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful RPC response"
+          },
+          "400": {
+            "description": "Invalid input or revision conflict"
+          },
+          "401": {
+            "description": "Invalid project credentials"
+          },
+          "403": {
+            "description": "Unauthorized company or revoked key"
+          }
+        }
+      }
+    },
+    "/dispatch_ai_book": {
+      "post": {
+        "operationId": "dispatch_ai_book",
+        "summary": "Create and dispatch a booking",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "p_key": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "Company AI key"
+                  },
+                  "p_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "p_driver_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "p_customer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "p_phone": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "p_pickup": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "p_destination": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "p_pickup_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "p_drive_minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1440
+                  },
+                  "p_arrive_by": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "p_key",
+                  "p_id",
+                  "p_driver_id",
+                  "p_customer",
+                  "p_phone",
+                  "p_pickup",
+                  "p_destination",
+                  "p_pickup_at",
+                  "p_drive_minutes",
+                  "p_arrive_by"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful RPC response"
+          },
+          "400": {
+            "description": "Invalid input or revision conflict"
+          },
+          "401": {
+            "description": "Invalid project credentials"
+          },
+          "403": {
+            "description": "Unauthorized company or revoked key"
+          }
+        }
+      }
+    },
+    "/dispatch_ai_find_bookings": {
+      "post": {
+        "operationId": "dispatch_ai_find_bookings",
+        "summary": "Search existing company bookings and revisions",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "p_key": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "Company AI key"
+                  },
+                  "p_query": {
+                    "type": "string",
+                    "default": ""
+                  }
+                },
+                "required": [
+                  "p_key"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful RPC response"
+          },
+          "400": {
+            "description": "Invalid input or revision conflict"
+          },
+          "401": {
+            "description": "Invalid project credentials"
+          },
+          "403": {
+            "description": "Unauthorized company or revoked key"
+          }
+        }
+      }
+    },
+    "/dispatch_ai_booking_status": {
+      "post": {
+        "operationId": "dispatch_ai_booking_status",
+        "summary": "Check delivery status",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "p_key": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "Company AI key"
+                  },
+                  "p_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "p_key",
+                  "p_id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful RPC response"
+          },
+          "400": {
+            "description": "Invalid input or revision conflict"
+          },
+          "401": {
+            "description": "Invalid project credentials"
+          },
+          "403": {
+            "description": "Unauthorized company or revoked key"
+          }
+        }
+      }
+    },
+    "/claim_dispatch_confirmation": {
+      "post": {
+        "operationId": "claim_dispatch_confirmation",
+        "summary": "Claim a consented confirmation job due at least five minutes after submission",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "p_key": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "Dedicated verifier key"
+                  }
+                },
+                "required": [
+                  "p_key"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful RPC response"
+          },
+          "400": {
+            "description": "Invalid input or revision conflict"
+          },
+          "401": {
+            "description": "Invalid project credentials"
+          },
+          "403": {
+            "description": "Unauthorized company or revoked key"
+          }
+        }
+      }
+    },
+    "/finish_dispatch_confirmation": {
+      "post": {
+        "operationId": "finish_dispatch_confirmation",
+        "summary": "Submit verification outcome and optionally auto-assign a driver",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "p_key": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "Dedicated verifier key"
+                  },
+                  "p_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "p_claim": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "p_result": {
+                    "type": "string",
+                    "enum": [
+                      "confirmed",
+                      "no_answer",
+                      "declined"
+                    ]
+                  },
+                  "p_lat": {
+                    "type": "number",
+                    "minimum": -90,
+                    "maximum": 90,
+                    "nullable": true
+                  },
+                  "p_lon": {
+                    "type": "number",
+                    "minimum": -180,
+                    "maximum": 180,
+                    "nullable": true
+                  },
+                  "p_trip_minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1440,
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "p_key",
+                  "p_id",
+                  "p_claim",
+                  "p_result"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful RPC response"
+          },
+          "400": {
+            "description": "Invalid input or revision conflict"
+          },
+          "401": {
+            "description": "Invalid project credentials"
+          },
+          "403": {
+            "description": "Unauthorized company or revoked key"
+          }
+        }
+      }
+    },
+    "/dispatch_ai_edit_booking": {
+      "post": {
+        "operationId": "dispatch_ai_edit_booking",
+        "summary": "Edit an existing company booking with optimistic concurrency",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "p_key": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "Company AI key"
+                  },
+                  "p_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "p_driver_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "p_customer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "p_phone": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "p_pickup": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  },
+                  "p_destination": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "p_pickup_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "p_drive_minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1440
+                  },
+                  "p_arrive_by": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true
+                  },
+                  "p_revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "p_key",
+                  "p_id",
+                  "p_driver_id",
+                  "p_customer",
+                  "p_phone",
+                  "p_pickup",
+                  "p_destination",
+                  "p_pickup_at",
+                  "p_drive_minutes",
+                  "p_arrive_by",
+                  "p_revision"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful RPC response"
+          },
+          "400": {
+            "description": "Invalid input or revision conflict"
+          },
+          "401": {
+            "description": "Invalid project credentials"
+          },
+          "403": {
+            "description": "Unauthorized company or revoked key"
+          }
+        }
+      }
+    }
+  }
+}

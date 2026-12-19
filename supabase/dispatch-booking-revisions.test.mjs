@@ -1,0 +1,41 @@
+﻿import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {resolve} from 'node:path';
+const pkg=resolve(process.argv[2]||'node_modules/@electric-sql/pglite','dist');
+const {PGlite}=await import(pathToFileURL(resolve(pkg,'index.js')));
+const {pgcrypto}=await import(pathToFileURL(resolve(pkg,'contrib/pgcrypto.js')));
+const db=new PGlite({extensions:{pgcrypto}});
+const q=async(s,p=[])=>(await db.query(s,p)).rows;
+const a='11111111-1111-4111-8111-111111111111',b='22222222-2222-4222-8222-222222222222',d='33333333-3333-4333-8333-333333333333',d2='44444444-4444-4444-8444-444444444444',id='55555555-5555-4555-8555-555555555555';
+const t='a'.repeat(64),t2='b'.repeat(64);
+const role=async(r,who='')=>{await db.exec('reset role');await q("select set_config('request.jwt.claim.sub',$1,false)",[who]);await db.exec('set role '+r);};
+try {
+ await db.exec("create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$; grant usage on schema auth to anon,authenticated,service_role;");
+ for(const f of ['dispatch.sql','dispatch-ai.sql','dispatch-public-intake.sql','dispatch-public-confirmation.sql','dispatch-booking-revisions.sql']) await db.exec((await readFile(new URL(f,import.meta.url),'utf8')).replace(/^\uFEFF/,''));
+ await q('insert into auth.users values($1),($2)',[a,b]);
+ await q("insert into public.dispatch_companies(owner_id,name) values($1,'A'),($2,'B')",[a,b]);
+ await q("insert into public.dispatch_drivers(id,owner_id,name,token_hash) values($1,$2,'A1',extensions.digest($3,'sha256')),($4,$2,'A2',extensions.digest($5,'sha256'))",[d,a,t,d2,t2]);
+ await role('authenticated',a);
+ await q("select public.send_dispatch_booking($1,$2,'Rider','','Pickup','Dest',now()+interval '1 hour',10,null)",[id,d]);
+ const [{key}]=await q("select public.create_dispatch_ai_key('Test') key");
+ await role('anon');
+ const inbox=async(token)=>q('select * from public.dispatch_booking_event_inbox($1)',[token]);
+ const [initial]=await inbox(t);
+ assert.equal(initial.operation,'upsert');assert.equal(initial.payload.revision,1);
+ await q("select public.dispatch_ai_edit_booking($1,$2,1,$3,'Rider','','Revised','Dest',now()+interval '2 hours',12,null)",[key,id,d]);
+ await q('select public.ack_dispatch_booking_events($1,$2::uuid[])',[t,[initial.event_id]]);
+ const [changed]=await inbox(t);
+ assert.equal(changed.payload.pickup,'Revised');assert.equal(changed.payload.revision,2);
+ await role('authenticated',b);
+ await assert.rejects(q("select public.edit_dispatch_booking($1,2,$2,'Rider','','Wrong','Dest',now(),10,null)",[id,d]),{code:'42501'});
+ await role('authenticated',a);
+ await q("select public.edit_dispatch_booking($1,2,$2,'Rider','','Reassigned','Dest',now()+interval '2 hours',12,null)",[id,d2]);
+ await role('anon');
+ assert.equal((await inbox(t)).at(-1).operation,'remove');
+ assert.equal((await inbox(t2))[0].payload.pickup,'Reassigned');
+ await role('authenticated',a);await q('delete from public.dispatch_bookings where id=$1',[id]);
+ await role('anon');assert.equal((await inbox(t2)).at(-1).operation,'remove');
+ console.log('PASS: AI edit, revision-aware delivery acknowledgement, reassignment, cancellation, cross-company protection.');
+} finally{await db.close();}
+
