@@ -58,7 +58,40 @@
           "latitude": 38.2544
         }
       ],
-      "extras": []
+      "extras": [
+        {
+          "name": "Airport Pickup",
+          "price": 5,
+          "tax": 0,
+          "effective": "2026-12-15",
+          "until": "00:00",
+          "from": "00:00" 
+        },
+        {
+          "name": "Pet Fee",
+          "price": 3,
+          "tax": 0,
+          "effective": "2026-12-15",
+          "until": "00:00",
+          "from": "00:00"
+        },
+        {
+          "name": "Extra Luggage",
+          "price": 2,
+          "tax": 0,
+          "effective": "2026-12-15",
+          "until": "00:00",
+          "from": "00:00"
+        },
+        {
+          "name": "Card Payment Fee",
+          "price": 0,
+          "tax": 2.9,
+          "effective": "2026-12-15",
+          "until": "00:00",
+          "from": "00:00"
+        }
+      ]
     },
     {
       "name": "Pueblo Long Distance",
