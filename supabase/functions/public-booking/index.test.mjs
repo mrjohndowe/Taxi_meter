@@ -15,6 +15,7 @@ globalThis.fetch=async(url,init)=>{
   if(url.includes("/siteverify")){
     return Response.json({success:true,hostname:"bookings.example.test",action:"ride_booking"});
   }
+  if(url.endsWith("/dispatch_public_companies")) return Response.json([{link:"company-link",name:"Example Company",extra:"not public"}]);
   return Response.json("mock-booking-id");
 };
 await import("./index.ts");
@@ -41,3 +42,28 @@ vars.set("SUPABASE_SECRET_KEYS","not JSON");
 assert.equal((await handler(request())).status,503);
 assert.equal(calls.length,4);
 console.log("PASS: default and named secret keys, apikey-only auth, unknown and malformed configuration fail closed, origin check.");
+
+
+// CORS preflight and companies request require no customer JWT.
+vars.set("SUPABASE_PUBLISHABLE_KEYS",JSON.stringify({default:"sb_publishable_fake_default"}));
+const start=calls.length;
+const endpoint="https://example.supabase.co/functions/v1/public-booking";
+const getRequest=new Request(endpoint+"/companies",{headers:{origin:"https://bookings.example.test"}});
+const preflight=await handler(new Request(endpoint,{method:"OPTIONS",headers:{origin:"https://bookings.example.test","Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"apikey,content-type"}}));
+assert.equal(preflight.status,204);
+assert.equal(await preflight.text(),"");
+assert.equal(preflight.headers.get("access-control-allow-origin"),"https://bookings.example.test");
+assert.match(preflight.headers.get("access-control-allow-methods"),/GET/);
+assert.equal(calls.length,start);
+const companiesResponse=await handler(getRequest);
+assert.equal(companiesResponse.status,200);
+assert.deepEqual(await companiesResponse.json(),[{link:"company-link",name:"Example Company"}]);
+assert.equal(calls.length,start+1);
+assert.equal(new Headers(calls.at(-1).init.headers).get("apikey"),"sb_publishable_fake_default");
+assert.equal(new Headers(calls.at(-1).init.headers).has("authorization"),false);
+assert.equal((await handler(new Request(endpoint+"/companies",{method:"POST",headers:{origin:"https://bookings.example.test"}}))).status,405);
+assert.equal((await handler(new Request(endpoint+"/unknown",{headers:{origin:"https://bookings.example.test"}}))).status,404);
+vars.delete("SUPABASE_PUBLISHABLE_KEYS");
+assert.equal((await handler(getRequest)).status,503);
+assert.equal(calls.length,start+1);
+console.log("PASS: bodyless 204 preflight, GET companies with publishable key, sanitized result, method/route checks and missing configuration.");

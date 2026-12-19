@@ -789,7 +789,9 @@ function guestStatus(message) { el("public-booking-status").textContent = messag
 async function loadGuestCompanies() {
   try {
     const config = projectSettings();
-    const companies = await request(config,"/rest/v1/rpc/dispatch_public_companies",{method:"POST",body:{}});
+    const companyResult = await request(config,"/functions/v1/public-booking/companies");
+    const companies = Array.isArray(companyResult) ? companyResult : companyResult?.companies;
+    if (!Array.isArray(companies) || !companies.every(c => typeof c?.name === "string" && typeof c?.link === "string")) throw new Error("Company list unavailable.");
     publicForm.elements.company.replaceChildren(new Option("Choose your taxi company",""),...companies.map(c=>new Option(c.name,c.link)));
     const chosen = new URLSearchParams(location.search).get("company");
     if(companies.some(c=>c.link===chosen)) publicForm.elements.company.value=chosen;
