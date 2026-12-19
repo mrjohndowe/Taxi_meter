@@ -1,0 +1,131 @@
+{
+  "presets": [
+    {
+      "name": "Pueblo Local",
+      "currency": "$",
+      "accent": "#FFCB66",
+      "units": "mi",
+      "tariffs": [
+        {
+          "name": "Standard Ride",
+          "flag": 3,
+          "included": 804.672,
+          "step": 0.25,
+          "mile": 1.75,
+          "hour": 20,
+          "minimum": 7,
+          "tax": 0,
+          "mode": "either",
+          "effective": "2026-12-15",
+          "until": "22:00",
+          "from": "06:00",
+          "radius": 40233.6,
+          "longitude": -104.6091,
+          "latitude": 38.2544
+        },
+        {
+          "name": "Economy Ride",
+          "flag": 2,
+          "included": 804.672,
+          "step": 0.25,
+          "mile": 1.25,
+          "hour": 15,
+          "minimum": 5,
+          "tax": 0,
+          "mode": "either",
+          "effective": "2026-12-15",
+          "until": "22:00",
+          "from": "06:00",
+          "radius": 16093.44,
+          "longitude": -104.6091,
+          "latitude": 38.2544
+        },
+        {
+          "name": "Night Ride",
+          "flag": 4,
+          "included": 402.336,
+          "step": 0.25,
+          "mile": 2,
+          "hour": 25,
+          "minimum": 10,
+          "tax": 0,
+          "mode": "either",
+          "effective": "2026-12-15",
+          "until": "06:00",
+          "from": "22:00",
+          "radius": 40233.6,
+          "longitude": -104.6091,
+          "latitude": 38.2544
+        }
+      ],
+      "extras": [
+        {
+          "name": "Airport Pickup",
+          "value": 5,
+          "percent": false
+        },
+        {
+          "name": "Pet Fee",
+          "value": 3,
+          "percent": false
+        },
+        {
+          "name": "Extra Luggage",
+          "value": 2,
+          "percent": false
+        },
+        {
+          "name": "Card Payment Fee",
+          "value": 2.9,
+          "percent": true
+        }
+      ]
+    },
+    {
+      "name": "Pueblo Long Distance",
+      "currency": "$",
+      "accent": "#83EB9C",
+      "units": "mi",
+      "tariffs": [
+        {
+          "name": "Long Distance",
+          "flag": 5,
+          "included": 1609.344,
+          "step": 0.25,
+          "mile": 1,
+          "hour": 0,
+          "minimum": 15,
+          "tax": 0,
+          "mode": "both",
+          "effective": "2026-12-15",
+          "until": "00:00",
+          "from": "00:00"
+        }
+      ],
+      "extras": []
+    },
+    {
+      "name": "Pueblo Premium",
+      "currency": "$",
+      "accent": "#9BBAFF",
+      "units": "mi",
+      "tariffs": [
+        {
+          "name": "Premium Ride",
+          "flag": 5,
+          "included": 804.672,
+          "step": 0.5,
+          "mile": 2.5,
+          "hour": 30,
+          "minimum": 12,
+          "tax": 0,
+          "mode": "both",
+          "effective": "2026-12-15",
+          "until": "00:00",
+          "from": "00:00"
+        }
+      ],
+      "extras": []
+    }
+  ]
+}
