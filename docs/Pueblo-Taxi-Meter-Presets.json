@@ -61,6 +61,7 @@
       "extras": [
         {
           "name": "Airport Pickup",
+          "type": "flat",
           "price": 5,
           "tax": 0,
           "effective": "2026-12-15",
@@ -69,6 +70,7 @@
         },
         {
           "name": "Pet Fee",
+          "type": "flat",
           "price": 3,
           "tax": 0,
           "effective": "2026-12-15",
@@ -77,6 +79,7 @@
         },
         {
           "name": "Extra Luggage",
+          "type": "flat",
           "price": 2,
           "tax": 0,
           "effective": "2026-12-15",
@@ -85,6 +88,7 @@
         },
         {
           "name": "Card Payment Fee",
+          "type": "percentage",
           "price": 0,
           "tax": 2.9,
           "effective": "2026-12-15",
