@@ -43,6 +43,17 @@ form { display: grid; gap: 14px; }
 input, textarea, select { width: 100%; min-height: 43px; padding: 10px 12px; color: var(--text); background: #0e181f; border: 1px solid var(--line); border-radius: 8px; }
 input::placeholder { color: #8297a6; }
 textarea { resize: vertical; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.public-form-group { min-width: 0; margin: 0; padding: 13px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 12px; }
+.public-form-group legend { padding: 0 5px; color: var(--text); font-weight: 700; font-size: 14px; }
+.address-locality { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.address-locality .address-city { grid-column: 1 / -1; }
+.address-locality select, .address-locality input, .passenger-counts input { min-width: 0; }
+.passenger-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.passenger-counts input { padding-inline: 8px; }
+.passenger-total { font-size: 14px; }
+.passenger-total output { color: var(--text); font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; margin-left: 6px; }
+#public-passenger-error { font-size: 13px; }
+@media (max-width: 330px) { .address-locality, .passenger-counts { grid-template-columns: 1fr; } }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 15px; }
 .stats > div { padding: 14px 16px; display: grid; gap: 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 11px; }
 .stats span, .driver-meta span { font-size: 13px; color: var(--muted); }

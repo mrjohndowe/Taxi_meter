@@ -29,6 +29,39 @@ assert.equal(headers.get("apikey"),"sb_secret_fake_default");
 assert.equal(headers.has("Authorization"),false);
 assert.equal(payload().p_notes,booking.notes);
 assert.equal(payload().p_call_consent,false);
+for (const phone of ["2025550101","(202) 555-0101","1-202-555-0101","+1 (202) 555-0101"]) {
+  assert.equal((await handler(request({...booking,phone}))).status,201);
+  assert.equal(payload().p_phone,"+12025550101");
+}
+const newBooking={...booking,phone:"7195550123",pickup:"ignored legacy",destination:"ignored legacy",
+  pickup_address:{street:"123 Main St",city:"Pueblo",state:"CO",zip:"81003"},
+  destination_address:{street:"456 Oak St",city:"Colorado Springs",state:"co",zip:"80903-1234"},
+  passenger_counts:{adults:2,children:1,elderly:1},passengers:4,round_trip:true};
+assert.equal((await handler(request(newBooking))).status,201);
+assert.equal(payload().p_phone,"+17195550123");
+assert.equal(payload().p_pickup,"123 Main St, Pueblo, CO 81003");
+assert.equal(payload().p_destination,"456 Oak St, Colorado Springs, CO 80903-1234");
+assert.equal(payload().p_passengers,4);
+assert.equal(payload().p_notes,"Round trip requested: return to original pickup address. Passenger breakdown: Adults 2, Children 1, Elderly 1. "+booking.notes);
+const derived={...newBooking};
+delete derived.passengers;
+assert.equal((await handler(request(derived))).status,201);
+assert.equal(payload().p_passengers,4);
+const beforeDetailsInvalid=calls.length;
+for (const invalid of [
+  {...newBooking,phone:"719555"},
+  {...newBooking,pickup_address:{...newBooking.pickup_address,zip:"123"}},
+  {...newBooking,pickup_address:{...newBooking.pickup_address,state:"ZZ"}},
+  {...newBooking,pickup_address:{...newBooking.pickup_address,city:" "}},
+  {...newBooking,destination_address:null},
+  {...newBooking,passenger_counts:{adults:0,children:0,elderly:0},passengers:0},
+  {...newBooking,passenger_counts:{adults:8,children:1,elderly:0},passengers:9},
+  {...newBooking,passenger_counts:{adults:1.5,children:1,elderly:0}},
+  {...newBooking,passenger_counts:{adults:2,children:1,elderly:1},passengers:3},
+  {...newBooking,notes:"a".repeat(490)},
+]) assert.equal((await handler(request(invalid))).status,400);
+assert.equal(calls.length,beforeDetailsInvalid);
+console.log("PASS: US phone normalization, complete structured addresses, derived age breakdown, passenger bounds and note limits.");
 assert.equal((await handler(request({...booking,round_trip:true}))).status,201);
 assert.equal(payload().p_notes,"Round trip requested: return to original pickup address. "+booking.notes);
 assert.equal(payload().p_destination,"Destination");

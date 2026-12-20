@@ -1,3 +1,6 @@
+import { normalizeBookingPhone as guestPhone, publicBookingDetails, readPassengerCounts, passengerTotal,
+  bookingNotesPrefix } from "./public-booking-details.js";
+
 const el = (id) => document.getElementById(id);
 const lifeMs = 90000;
 const labels = { available: "Available", on_hire: "On hire", offline: "Offline" };
@@ -781,14 +784,39 @@ const publicForm = el("public-booking-form");
 let guestAttempt = null;
 let guestReady = false;
 let guestSubmitting = false;
-const roundTripNote = "Round trip requested: return to original pickup address.";
 function updateGuestSubmit() {
   publicForm.querySelector('button[type="submit"]').disabled = !guestReady || guestSubmitting;
 }
-function guestPhone(value) {
-  const phone = value.replace(/[^\d+]/g,"");
-  return /^\d{10}$/.test(phone) ? "+1"+phone : phone;
+
+function updateGuestDetails() {
+  // An older cached Pages document can still submit with the older field names.
+  if (!publicForm.elements.adults) return;
+  const data = new FormData(publicForm);
+  const error = el("public-passenger-error");
+  let counts, total;
+  try {
+    counts = readPassengerCounts(data);
+    total = passengerTotal(counts);
+    el("public-passenger-total").value = String(total);
+    publicForm.elements.adults.setCustomValidity("");
+    error.hidden = true;
+    error.textContent = "";
+  } catch (issue) {
+    const values = ["adults","children","elderly"].map(name => data.get(name));
+    const validNumbers = values.every(value => typeof value === "string" && /^\d+$/.test(value));
+    el("public-passenger-total").value = validNumbers ? String(values.reduce((sum,value)=>sum+Number(value),0)) : "—";
+    publicForm.elements.adults.setCustomValidity(issue.message);
+    error.hidden = false;
+    error.textContent = issue.message;
+  }
+  const prefix = bookingNotesPrefix(data.has("roundTrip"), counts);
+  const notes = publicForm.elements.notes;
+  notes.maxLength = Math.max(0,500-prefix.length-(prefix?1:0));
+  notes.setCustomValidity(notes.value.trim().length > notes.maxLength ? "Shorten the special instructions." : "");
 }
+publicForm.addEventListener("input",updateGuestDetails);
+publicForm.addEventListener("change",updateGuestDetails);
+updateGuestDetails();
 function guestStatus(message) { el("public-booking-status").textContent = message; }
 async function loadGuestCompanies() {
   guestReady = false;
@@ -809,11 +837,9 @@ async function loadGuestCompanies() {
 publicForm.addEventListener("submit",async event=>{
   event.preventDefault();
   if(!guestReady || guestSubmitting)return;
-  const f=new FormData(publicForm);
-  const date=value=>value?new Date(value).toISOString():null;
-  const details={link:f.get("company"),customer:f.get("customer").trim(),phone:guestPhone(f.get("phone")),pickup:f.get("pickup").trim(),destination:f.get("destination").trim(),pickup_at:date(f.get("pickupAt")),arrive_by:date(f.get("arriveBy")),passengers:Number(f.get("passengers")),notes:f.get("notes").trim(),round_trip:f.has("roundTrip"),call_consent:f.has("callConsent"),website:f.get("bookingWebsite")||""};
-  if(!/^\+[1-9]\d{7,14}$/.test(details.phone)){guestStatus("Enter a valid phone number with country code.");return;}
-  if(details.round_trip && (roundTripNote + (details.notes ? " " + details.notes : "")).length > 500){guestStatus("Shorten the special instructions to allow room for the round-trip note.");return;}
+  let details;
+  try { details=publicBookingDetails(new FormData(publicForm)); }
+  catch(error) { guestStatus(error.message); return; }
   const fingerprint=JSON.stringify(details);
   if(guestAttempt?.fingerprint!==fingerprint)guestAttempt={fingerprint,id:crypto.randomUUID()};
   guestSubmitting = true;
@@ -824,7 +850,7 @@ publicForm.addEventListener("submit",async event=>{
     const response=await fetch(config.url+"/functions/v1/public-booking",{method:"POST",headers:{apikey:config.key,"Content-Type":"application/json"},body:JSON.stringify({...details,submission:guestAttempt.id}),signal:AbortSignal.timeout(15000)});
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||"Booking unavailable.");
-    publicForm.reset();guestAttempt=null;
+    publicForm.reset();guestAttempt=null;updateGuestDetails();
     guestStatus("Request received. Reference: "+result.booking_id+". This is not yet a confirmed ride.");
   } catch(error){guestStatus(error.message);}
   finally{guestSubmitting = false; updateGuestSubmit();}

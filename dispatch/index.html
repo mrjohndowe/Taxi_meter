@@ -8,9 +8,9 @@
   <meta name="dispatch-supabase-publishable-key" content="">
   <title>Taxi Meter Dispatch</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=booking-details-1">
   <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
-  <script type="module" src="dispatch.js"></script>
+  <script type="module" src="dispatch.js?v=booking-details-1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -24,13 +24,38 @@
       <form id="public-booking-form">
         <label>Taxi company<select name="company" required><option value="">Loading companies...</option></select></label>
         <label>Your name<input name="customer" autocomplete="name" maxlength="100" required></label>
-        <label>Phone number (including country code)<input name="phone" type="tel" autocomplete="tel" placeholder="+17195550123" maxlength="25" required></label>
-        <label>Pickup address<input name="pickup" maxlength="300" required></label>
-        <label>Destination<input name="destination" maxlength="300" required></label>
+        <label>Phone number<input name="phone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(719) 555-0123" maxlength="25" required></label>
+        <fieldset class="public-form-group">
+          <legend>Pickup address</legend>
+          <label>Street address<input name="pickupStreet" autocomplete="section-pickup address-line1" maxlength="180" required></label>
+          <div class="address-locality">
+            <label class="address-city">City<input name="pickupCity" autocomplete="section-pickup address-level2" maxlength="80" required></label>
+            <label>State<select name="pickupState" autocomplete="section-pickup address-level1" required><option value="">Select state</option><option value="AL">Alabama</option><option value="AK">Alaska</option><option value="AZ">Arizona</option><option value="AR">Arkansas</option><option value="CA">California</option><option value="CO">Colorado</option><option value="CT">Connecticut</option><option value="DE">Delaware</option><option value="DC">District of Columbia</option><option value="FL">Florida</option><option value="GA">Georgia</option><option value="HI">Hawaii</option><option value="ID">Idaho</option><option value="IL">Illinois</option><option value="IN">Indiana</option><option value="IA">Iowa</option><option value="KS">Kansas</option><option value="KY">Kentucky</option><option value="LA">Louisiana</option><option value="ME">Maine</option><option value="MD">Maryland</option><option value="MA">Massachusetts</option><option value="MI">Michigan</option><option value="MN">Minnesota</option><option value="MS">Mississippi</option><option value="MO">Missouri</option><option value="MT">Montana</option><option value="NE">Nebraska</option><option value="NV">Nevada</option><option value="NH">New Hampshire</option><option value="NJ">New Jersey</option><option value="NM">New Mexico</option><option value="NY">New York</option><option value="NC">North Carolina</option><option value="ND">North Dakota</option><option value="OH">Ohio</option><option value="OK">Oklahoma</option><option value="OR">Oregon</option><option value="PA">Pennsylvania</option><option value="RI">Rhode Island</option><option value="SC">South Carolina</option><option value="SD">South Dakota</option><option value="TN">Tennessee</option><option value="TX">Texas</option><option value="UT">Utah</option><option value="VT">Vermont</option><option value="VA">Virginia</option><option value="WA">Washington</option><option value="WV">West Virginia</option><option value="WI">Wisconsin</option><option value="WY">Wyoming</option><option value="AS">American Samoa</option><option value="GU">Guam</option><option value="MP">Northern Mariana Islands</option><option value="PR">Puerto Rico</option><option value="VI">U.S. Virgin Islands</option></select></label>
+            <label>ZIP code<input name="pickupZip" inputmode="numeric" autocomplete="section-pickup postal-code" maxlength="10" pattern="[0-9]{5}(-[0-9]{4})?" placeholder="81003" required></label>
+          </div>
+        </fieldset>
+        <fieldset class="public-form-group">
+          <legend>Destination address</legend>
+          <label>Street address<input name="destinationStreet" autocomplete="section-destination address-line1" maxlength="180" required></label>
+          <div class="address-locality">
+            <label class="address-city">City<input name="destinationCity" autocomplete="section-destination address-level2" maxlength="80" required></label>
+            <label>State<select name="destinationState" autocomplete="section-destination address-level1" required><option value="">Select state</option><option value="AL">Alabama</option><option value="AK">Alaska</option><option value="AZ">Arizona</option><option value="AR">Arkansas</option><option value="CA">California</option><option value="CO">Colorado</option><option value="CT">Connecticut</option><option value="DE">Delaware</option><option value="DC">District of Columbia</option><option value="FL">Florida</option><option value="GA">Georgia</option><option value="HI">Hawaii</option><option value="ID">Idaho</option><option value="IL">Illinois</option><option value="IN">Indiana</option><option value="IA">Iowa</option><option value="KS">Kansas</option><option value="KY">Kentucky</option><option value="LA">Louisiana</option><option value="ME">Maine</option><option value="MD">Maryland</option><option value="MA">Massachusetts</option><option value="MI">Michigan</option><option value="MN">Minnesota</option><option value="MS">Mississippi</option><option value="MO">Missouri</option><option value="MT">Montana</option><option value="NE">Nebraska</option><option value="NV">Nevada</option><option value="NH">New Hampshire</option><option value="NJ">New Jersey</option><option value="NM">New Mexico</option><option value="NY">New York</option><option value="NC">North Carolina</option><option value="ND">North Dakota</option><option value="OH">Ohio</option><option value="OK">Oklahoma</option><option value="OR">Oregon</option><option value="PA">Pennsylvania</option><option value="RI">Rhode Island</option><option value="SC">South Carolina</option><option value="SD">South Dakota</option><option value="TN">Tennessee</option><option value="TX">Texas</option><option value="UT">Utah</option><option value="VT">Vermont</option><option value="VA">Virginia</option><option value="WA">Washington</option><option value="WV">West Virginia</option><option value="WI">Wisconsin</option><option value="WY">Wyoming</option><option value="AS">American Samoa</option><option value="GU">Guam</option><option value="MP">Northern Mariana Islands</option><option value="PR">Puerto Rico</option><option value="VI">U.S. Virgin Islands</option></select></label>
+            <label>ZIP code<input name="destinationZip" inputmode="numeric" autocomplete="section-destination postal-code" maxlength="10" pattern="[0-9]{5}(-[0-9]{4})?" placeholder="81003" required></label>
+          </div>
+        </fieldset>
         <label><span><input type="checkbox" name="roundTrip" style="width:auto"> Round trip (return to pickup address)</span></label>
         <label>Pickup time (leave blank for ASAP)<input name="pickupAt" type="datetime-local"></label>
         <label>Arrive by (optional)<input name="arriveBy" type="datetime-local"></label>
-        <label>Passengers<input name="passengers" type="number" min="1" max="8" value="1" required></label>
+        <fieldset class="public-form-group">
+          <legend>Passengers</legend>
+          <div class="passenger-counts">
+            <label>Adults<input id="adults" name="adults" type="number" min="0" max="8" step="1" value="1" required></label>
+            <label>Children<input id="children" name="children" type="number" min="0" max="8" step="1" value="0" required></label>
+            <label>Elderly<input id="elderly" name="elderly" type="number" min="0" max="8" step="1" value="0" required></label>
+          </div>
+          <p class="passenger-total">Total passengers <output id="public-passenger-total" for="adults children elderly" aria-live="polite">1</output><span> / 8</span></p>
+          <p id="public-passenger-error" class="error" role="status" hidden></p>
+        </fieldset>
         <label>Special instructions<textarea name="notes" maxlength="500" rows="3"></textarea></label>
         <label><span><input type="checkbox" name="callConsent" style="width:auto"> I agree to receive a confirmation call about this booking at the number I provided.</span></label>
         <div hidden aria-hidden="true"><label>Website<input name="bookingWebsite" type="text" tabindex="-1" autocomplete="off"></label></div>

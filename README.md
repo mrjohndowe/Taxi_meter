@@ -1,5 +1,7 @@
 # Taxi Meter
 
+[Logo](docs/screenshots/dispatch-logo.png)
+
 Taxi Meter is a native Android app for tracking taxi and private-hire fares. It runs on Android 8.0 and later. The dark meter uses seven-segment digits and adapts to portrait, landscape, and multi-window layouts.
 
 ## Android previews
