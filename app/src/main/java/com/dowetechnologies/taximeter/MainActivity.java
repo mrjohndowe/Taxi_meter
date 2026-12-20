@@ -29,6 +29,7 @@ public final class MainActivity extends Activity {
     Meter meter;
     Setup setup;
     Records records;
+    Shifts shifts;
     private Bookings bookings;
     int accent;
     private LinearLayout root, body;
@@ -54,6 +55,7 @@ public final class MainActivity extends Activity {
         applyMeterOrientation();
         setup = new Setup(this);
         records = new Records(this);
+        shifts = new Shifts(this);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         if (saved != null) {
@@ -64,7 +66,8 @@ public final class MainActivity extends Activity {
             if (root != null) fitInsets(insets);
             return insets;
         });
-        if (saved != null && meter.trip != null && !meter.trip.data.optString("bookingId").isEmpty()) showMeter();
+        if (!shifts.active()) shifts.startScreen();
+        else if (saved != null && meter.trip != null && !meter.trip.data.optString("bookingId").isEmpty()) showMeter();
         else if (getIntent().getBooleanExtra("openBookings", false) && !locked) showBookings();
         else if (getIntent().getBooleanExtra("openDispatch", false)) showDispatch(); else showMeter();
     }
@@ -333,6 +336,7 @@ public final class MainActivity extends Activity {
     }
 
     void showMeter() {
+        if (shifts != null && !shifts.active()) { shifts.startScreen(); return; }
         String company = meter.prefs.getString(Company.NAME, "");
         LinearLayout main = screen(company.isEmpty() ? "Taxi Meter" : company, "meter");
         JSONObject profile = meter.trip == null ? meter.preset() : meter.trip.preset;
@@ -1006,7 +1010,7 @@ public final class MainActivity extends Activity {
     }
 
     private void showMenu() {
-        String[] entries = {"Settings & presets", "Hire history", "Totals", "Event log", "Export hire logs", "Backup", "Restore", "GPS settings", "Lock meter controls", "About Taxi Meter", "Dispatch sharing", "Bookings", "Check for updates"};
+        String[] entries = {"Settings & presets", "Hire history", "Totals", "Event log", "Export hire logs", "Backup", "Restore", "GPS settings", "Lock meter controls", "About Taxi Meter", "Dispatch sharing", "Bookings", "Check for updates", "End shift"};
         new AlertDialog.Builder(this).setTitle("Taxi Meter").setItems(entries, (d, item) -> {
             switch (item) {
                 case 0 -> setup.open();
@@ -1024,6 +1028,7 @@ public final class MainActivity extends Activity {
                 case 10 -> showDispatch();
                 case 11 -> showBookings();
                 case 12 -> updater.check(true);
+                case 13 -> shifts.endShift();
             }
         }).show();
     }
