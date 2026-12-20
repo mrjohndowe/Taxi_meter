@@ -34,6 +34,8 @@
         <label>Special instructions<textarea name="notes" maxlength="500" rows="3"></textarea></label>
         <label><span><input type="checkbox" name="callConsent" style="width:auto"> I agree to receive an confirmation call about this booking at the number I provided.</span></label>
         <div id="public-captcha"></div>
+        <p id="public-captcha-status" role="status" aria-live="polite"></p>
+        <button id="public-captcha-retry" class="button secondary" type="button" hidden>Retry security check</button>
         <button class="button primary" type="submit" disabled>Request ride</button>
         <p id="public-booking-status" role="status"></p>
       </form>
