@@ -79,6 +79,7 @@ public final class TripService extends Service implements LocationListener {
             return START_NOT_STICKY;
         }
         tickAt = SystemClock.elapsedRealtime();
+        Bookings.recordPickup(this, meter.trip);
         handler.postDelayed(ticker, 1000);
         return START_NOT_STICKY;
     }

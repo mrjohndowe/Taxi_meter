@@ -1,5 +1,5 @@
 // Deploy with verify_jwt=false: customers have no Supabase account.
-// Turnstile is mandatory; only this server has the service role.
+// Only this server has the service role. The database RPC enforces booking rate limits and idempotency.
 const origin = Deno.env.get("PUBLIC_BOOKING_ORIGIN") || "";
 const cors = {"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Headers":"apikey, content-type, authorization","Access-Control-Allow-Methods":"GET, POST, OPTIONS","Vary":"Origin"};
 const respond = (body: unknown,status=200) => new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
@@ -37,7 +37,6 @@ Deno.serve(async(req)=>{
   }
   if(!bookingRoute) return respond({error:"Not found"},404);
   if(req.method!=="POST") return respond({error:"Method not allowed"},405);
-  const verifySecret=Deno.env.get("TURNSTILE_SECRET_KEY");
   const keyName = Deno.env.get("PUBLIC_BOOKING_SECRET_KEY_NAME") || "default";
   let serviceKey: string | undefined;
   try {
@@ -48,22 +47,29 @@ Deno.serve(async(req)=>{
     // Never log the dictionary or any secret values.
   }
   const url=Deno.env.get("SUPABASE_URL");
-  if(!verifySecret||!serviceKey||!url) return respond({error:"Online booking is not configured"},503);
+  if(!serviceKey||!url) return respond({error:"Online booking is not configured"},503);
   try {
     const raw=await req.text();
     if(raw.length>12000) return respond({error:"Request too large"},413);
     const body=JSON.parse(raw);
+    if(!body || typeof body!=="object" || Array.isArray(body)) return respond({error:"Check your booking details"},400);
+    // Optional invisible honeypot. Legitimate public clients leave it empty.
+    if(body.website !== undefined && body.website !== "") return respond({error:"Check your booking details"},400);
     const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const text=(v:unknown,min:number,max:number)=>typeof v==="string"&&v.trim().length>=min&&v.trim().length<=max;
-    if(!uuid.test(body.link)||!uuid.test(body.submission)||!text(body.customer,1,100)||! /^\+[1-9]\d{7,14}$/.test(body.phone)||!text(body.pickup,1,300)||!text(body.destination,1,300)||!text(body.notes,0,500)||!Number.isInteger(body.passengers)||body.passengers<1||body.passengers>8||typeof body.call_consent!=="boolean"||!text(body.captcha,1,2048)) return respond({error:"Check your booking details"},400);
+    if(!uuid.test(body.link)||!uuid.test(body.submission)||!text(body.customer,1,100)||! /^\+[1-9]\d{7,14}$/.test(body.phone)||!text(body.pickup,1,300)||!text(body.destination,1,300)||!text(body.notes,0,500)||!Number.isInteger(body.passengers)||body.passengers<1||body.passengers>8||typeof body.call_consent!=="boolean"||(body.round_trip!==undefined&&typeof body.round_trip!=="boolean")) return respond({error:"Check your booking details"},400);
     for(const date of [body.pickup_at,body.arrive_by]) if(date!==null&&(!text(date,1,35)||!Number.isFinite(Date.parse(date)))) return respond({error:"Invalid date"},400);
-    const verification=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:new URLSearchParams({secret:verifySecret,response:body.captcha}),signal:AbortSignal.timeout(8000)});
-    const check=await verification.json();
-    if(!check.success||check.hostname!==new URL(origin).hostname||check.action!=="ride_booking") return respond({error:"Complete the security check again"},400);
+    const roundTripNote="Round trip requested: return to original pickup address.";
+    const notes=body.round_trip ? roundTripNote+(body.notes.trim()?" "+body.notes.trim():"") : body.notes.trim();
+    if(notes.length>500) return respond({error:"Shorten the special instructions to allow room for the round-trip note."},400);
     const rpc=await fetch(url+"/rest/v1/rpc/submit_public_dispatch_booking",{method:"POST",headers:{apikey:serviceKey,"Content-Type":"application/json"},body:JSON.stringify({
-      p_link:body.link,p_submission:body.submission,p_customer:body.customer,p_phone:body.phone,p_pickup:body.pickup,p_destination:body.destination,p_pickup_at:body.pickup_at,p_arrive_by:body.arrive_by,p_passengers:body.passengers,p_notes:body.notes,p_call_consent:body.call_consent
+      p_link:body.link,p_submission:body.submission,p_customer:body.customer,p_phone:body.phone,p_pickup:body.pickup,p_destination:body.destination,p_pickup_at:body.pickup_at,p_arrive_by:body.arrive_by,p_passengers:body.passengers,p_notes:notes,p_call_consent:body.call_consent
     }),signal:AbortSignal.timeout(8000)});
-    if(!rpc.ok) return respond({error:"Booking could not be accepted. Check the details or contact dispatch."},400);
+    if(!rpc.ok) {
+      const error=await rpc.json().catch(()=>null);
+      if(rpc.status===429 || (error?.code==="P0001"&&error?.message==="Too many recent requests")) return respond({error:"Too many recent booking requests. Please wait or contact dispatch."},429);
+      return respond({error:"Booking could not be accepted. Check the details or contact dispatch."},400);
+    }
     return respond({booking_id:await rpc.json()},201);
   } catch {return respond({error:"Unable to submit booking. Try again."},400);}
 });

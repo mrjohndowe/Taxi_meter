@@ -45,6 +45,7 @@ public final class MainActivity extends Activity {
     private String page = "";
     private long touchAt;
     private AppUpdater updater;
+    private String permissionBookingId;
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -55,12 +56,16 @@ public final class MainActivity extends Activity {
         records = new Records(this);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
-        if (saved != null) locked = saved.getBoolean("locked");
+        if (saved != null) {
+            locked = saved.getBoolean("locked");
+            permissionBookingId = saved.getString("permissionBookingId");
+        }
         getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
             if (root != null) fitInsets(insets);
             return insets;
         });
-        if (getIntent().getBooleanExtra("openBookings", false) && !locked) showBookings();
+        if (saved != null && meter.trip != null && !meter.trip.data.optString("bookingId").isEmpty()) showMeter();
+        else if (getIntent().getBooleanExtra("openBookings", false) && !locked) showBookings();
         else if (getIntent().getBooleanExtra("openDispatch", false)) showDispatch(); else showMeter();
     }
 
@@ -82,7 +87,8 @@ public final class MainActivity extends Activity {
     }
 
     private boolean landscapeMeter() {
-        return page.equals("meter") && getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        return page.equals("meter") && !isInMultiWindowMode()
+                && getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
 
     private void applyMeterFullscreen() {
@@ -104,12 +110,28 @@ public final class MainActivity extends Activity {
         if (focused) applyMeterFullscreen();
     }
 
+    @Override public void onMultiWindowModeChanged(boolean inMultiWindowMode, Configuration configuration) {
+        super.onMultiWindowModeChanged(inMultiWindowMode, configuration);
+        if (meter != null && page.equals("meter")) showMeter();
+    }
+
     @Override protected void onResume() {
         super.onResume();
         touchAt = SystemClock.elapsedRealtime();
         BookingReminder.scheduleAll(this);
         updater.onResume();
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        // In split-screen Maps may have focus while the meter is still visible.
+        handler.removeCallbacks(refresh);
         handler.post(refresh);
+    }
+
+    @Override protected void onStop() {
+        handler.removeCallbacks(refresh);
+        super.onStop();
     }
 
     void applyMeterOrientation() {
@@ -120,13 +142,13 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         updater.onPause();
-        handler.removeCallbacks(refresh);
         brightness(-1);
         super.onPause();
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putBoolean("locked", locked);
+        out.putString("permissionBookingId", permissionBookingId);
         super.onSaveInstanceState(out);
     }
 
@@ -327,6 +349,13 @@ public final class MainActivity extends Activity {
 
         meterHasTrip = meter.trip != null;
         meterHiring = meterHasTrip && meter.trip.state().equals("hired");
+        boolean booked = meterHasTrip && !meter.trip.data.optString("bookingId").isEmpty();
+        if (booked && isInMultiWindowMode()) {
+            showSplitBookedMeter(main, profile.optString("currency"), ledColor);
+            updateReading();
+            return;
+        }
+        if (booked) addBookedRoute(main);
         if (landscapeMeter() && meter.prefs.getBoolean(Meter.PANEL_PREF, false)) {
             showMeterPanel(main, profile.optString("currency"), ledColor);
             updateReading();
@@ -395,6 +424,63 @@ public final class MainActivity extends Activity {
         metrics = text("", 13, MUTED, false);
         add(controls, metrics, 11);
         updateReading();
+    }
+
+    private void addBookedRoute(LinearLayout main) {
+        Meter.Trip trip = meter.trip;
+        String passenger = trip.data.optString("passenger").trim();
+        String destination = trip.data.optString("destination").trim();
+        if (!passenger.isEmpty()) {
+            TextView who = text("Passenger: " + passenger, 13, WHITE, true);
+            who.setMaxLines(1);
+            who.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            add(main, who, 4);
+        }
+        TextView where = text("Destination: " + (destination.isEmpty() ? "Not set" : destination), 13, WHITE, true);
+        where.setMaxLines(2);
+        where.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        add(main, where, 3);
+        LinearLayout actions = row();
+        weight(actions, button(destination.isEmpty() ? "Set destination" : "Directions", false,
+                () -> editTrip(this::openBookedNavigation)), 0);
+        if (!destination.isEmpty()) {
+            weight(actions, button("Floating meter", false, () -> editTrip(this::openFloatingNavigation)), 7);
+        }
+        add(main, actions, 3);
+    }
+
+    private void showSplitBookedMeter(LinearLayout main, String currency, int color) {
+        // Compact, scrollable real meter, not a copy of the fare calculation.
+        LinearLayout display = stack();
+        pad(display, 9, 5);
+        display.setBackground(shape(SCREEN, LINE, 9));
+        LinearLayout heading = row();
+        heading.addView(text("TOTAL FARE", 11, MUTED, true), new LinearLayout.LayoutParams(0, -2, 1));
+        status = text("", 11, color, true);
+        heading.addView(status);
+        add(display, heading, 0);
+        LinearLayout total = row();
+        total.addView(text(currency, 23, color, true));
+        fare = new LedView(this, color, 6);
+        total.addView(fare, new LinearLayout.LayoutParams(0, dp(61), 1));
+        add(display, total, 2);
+        LinearLayout readings = row();
+        rate = addReadout(readings, "Tariff", 2, 23, color, this::chooseTariff);
+        extra = addReadout(readings, "Extras", 5, 23, color, () -> editTrip(this::showExtras));
+        add(display, readings, 3);
+        breakdown = text("", 11, MUTED, false);
+        add(display, breakdown, 3);
+        metrics = text("", 11, MUTED, false);
+        add(display, metrics, 2);
+        elapsed = distanceReadout = dashboardTariff = null;
+        add(main, display, 5);
+        LinearLayout controls = row();
+        weight(controls, button(meterHiring ? "Stop meter" : "Resume", true,
+                () -> editTrip(() -> { if (meterHiring) stopHire(); else beginHire(); })), 0);
+        weight(controls, button("Finish & save", false, () -> editTrip(this::confirmFinish)), 5);
+        weight(controls, button("Extras", false, () -> editTrip(this::showExtras)), 5);
+        add(main, controls, 4);
+        addBookedRoute(main);
     }
 
     private void showMeterPanel(LinearLayout main, String currency, int color) {
@@ -574,7 +660,17 @@ public final class MainActivity extends Activity {
 
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            if (page.equals("meter")) updateReading();
+            if (page.equals("meter")) {
+                updateReading();
+                Meter.Trip trip = meter.trip;
+                if (trip != null && trip.state().equals("hired") && trip.data.optBoolean("navigationPending")
+                        && TripService.active != null && hasWindowFocus()) {
+                    Meter.put(trip.data, "navigationPending", false);
+                    meter.checkpoint();
+                    if (!trip.data.optString("destination").trim().isEmpty()) openBookedNavigation();
+                    else toast("Fare started. Set a destination to begin directions.");
+                }
+            }
             if (page.equals("dispatch")) refreshDispatch();
             if (page.equals("bookings")) bookings.refresh();
             if (keepScreen && SystemClock.elapsedRealtime() - touchAt > 30000) brightness(.13f);
@@ -655,7 +751,19 @@ public final class MainActivity extends Activity {
         action.run();
     }
 
-    private void beginHire() {
+    private void beginHire() { beginHire(null); }
+
+    void beginBookedHire(String bookingId) {
+        if (!canEdit()) return;
+        beginHire(bookingId);
+    }
+
+    private void beginHire(String bookingId) {
+        if (bookingId != null) {
+            JSONObject booking = Bookings.find(meter.prefs, bookingId);
+            if (meter.trip != null) { toast("Finish the current hire before picking up another passenger."); return; }
+            if (booking == null || booking.optBoolean("pickedUp")) { toast("This booking is no longer awaiting pickup."); return; }
+        }
         int fallback = meter.manual;
         JSONObject profile = meter.trip == null ? meter.preset() : meter.trip.preset;
         boolean auto = meter.trip == null ? meter.prefs.getBoolean("automatic", false) : meter.trip.data.optBoolean("automatic");
@@ -668,6 +776,7 @@ public final class MainActivity extends Activity {
             if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
                     && !meter.prefs.getBoolean("askedGps", false)) {
                 meter.prefs.edit().putBoolean("askedGps", true).apply();
+                permissionBookingId = bookingId;
                 requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 201);
                 return;
             }
@@ -675,16 +784,29 @@ public final class MainActivity extends Activity {
                     .setMessage("Enable location and grant precise access for distance metering. In distance-or-waiting mode, metered increments begin after a GPS fix.")
                     .setNegativeButton("Cancel", null)
                     .setNeutralButton("GPS settings", (d, w) -> gpsSettings())
-                    .setPositiveButton("Continue", (d, w) -> startServiceForHire(profile, index, fallback, auto)).show();
+                    .setPositiveButton("Continue", (d, w) -> startServiceForHire(profile, index, fallback, auto, bookingId)).show();
             return;
         }
-        startServiceForHire(profile, index, fallback, auto);
+        startServiceForHire(profile, index, fallback, auto, bookingId);
     }
 
-    private void startServiceForHire(JSONObject profile, int index, int fallback, boolean automatic) {
+    private void startServiceForHire(JSONObject profile, int index, int fallback, boolean automatic, String bookingId) {
+        JSONObject booking = bookingId == null ? null : Bookings.find(meter.prefs, bookingId);
+        if (bookingId != null && (meter.trip != null || booking == null || booking.optBoolean("pickedUp"))) {
+            toast("The booking or current hire has changed. Reopen the pickup queue.");
+            return;
+        }
         boolean resume = meter.trip != null;
         if (resume) Meter.put(meter.trip.data, "state", "hired");
-        else meter.trip = Meter.Trip.start(profile, index, fallback, automatic, System.currentTimeMillis());
+        else {
+            meter.trip = Meter.Trip.start(profile, index, fallback, automatic, System.currentTimeMillis());
+            if (booking != null) {
+                Meter.put(meter.trip.data, "bookingId", bookingId);
+                Meter.put(meter.trip.data, "passenger", booking.optString("name", "").trim());
+                Meter.put(meter.trip.data, "destination", booking.optString("destination", "").trim());
+                Meter.put(meter.trip.data, "navigationPending", true);
+            }
+        }
         meter.event(resume ? "Hire resumed" : "Hire started");
         try {
             startForegroundService(new Intent(this, TripService.class));
@@ -699,12 +821,65 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
-        if (request == 201) beginHire();
+        if (request == 201) {
+            String bookingId = permissionBookingId;
+            permissionBookingId = null;
+            beginHire(bookingId);
+        }
         if (request == BookingReminder.NOTIFICATION_REQUEST) BookingReminder.scheduleAll(this);
         if (request == 202) {
             if (TripService.available(this)) startDispatch(false);
             else toast("Turn on precise location and GPS to start sharing.");
         }
+    }
+
+    private void openBookedNavigation() {
+        Meter.Trip trip = meter.trip;
+        if (trip == null || trip.data.optString("bookingId").isEmpty()) return;
+        if (!trip.state().equals("hired")) { toast("Resume the meter before starting directions."); return; }
+        String destination = trip.data.optString("destination").trim();
+        if (destination.isEmpty()) {
+            EditText address = new EditText(this);
+            address.setSingleLine(true);
+            address.setHint("Drop-off address");
+            address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Passenger destination")
+                    .setView(address).setNegativeButton("Cancel", null).setPositiveButton("Navigate", null).create();
+            dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String value = address.getText().toString().trim();
+                if (value.isEmpty()) { address.setError("Enter the drop-off address."); return; }
+                if (meter.trip != trip || !trip.state().equals("hired")) { dialog.dismiss(); return; }
+                Meter.put(trip.data, "destination", value);
+                meter.checkpoint();
+                dialog.dismiss();
+                showMeter();
+                openBookedNavigation();
+            }));
+            dialog.show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 32 || isInMultiWindowMode()) {
+            // Android 12L+ can open an adjacent activity directly from fullscreen.
+            // The device/window manager decides divider position and whether a target supports split screen.
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
+                        "google.navigation:q=" + android.net.Uri.encode(destination) + "&mode=d"))
+                        .setPackage("com.google.android.apps.maps")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT));
+                return;
+            } catch (ActivityNotFoundException | SecurityException ignored) {
+                // The floating display can also launch browser directions.
+            }
+        }
+        openFloatingNavigation();
+    }
+
+    private void openFloatingNavigation() {
+        Meter.Trip trip = meter.trip;
+        if (trip == null || !trip.state().equals("hired")) { toast("Resume the meter before starting directions."); return; }
+        if (trip.data.optString("destination").trim().isEmpty()) { openBookedNavigation(); return; }
+        startActivity(new Intent(this, NavigationMeterActivity.class)
+                .putExtra(NavigationMeterActivity.TRIP_ID, trip.data.optString("id")));
     }
 
     private void stopHire() {
@@ -723,6 +898,7 @@ public final class MainActivity extends Activity {
                     stopHire();
                     Meter.Trip completed = meter.trip;
                     meter.finish();
+                    Bookings.completeHire(this, completed);
                     if (!meter.prefs.getBoolean("lastTariff", true)) { meter.manual = 0; meter.save(); }
                     records.receipt(completed);
                 }).setNegativeButton("Keep hire", null).show();

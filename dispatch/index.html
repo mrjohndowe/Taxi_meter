@@ -6,7 +6,6 @@
   <meta name="color-scheme" content="dark">
   <meta name="dispatch-supabase-url" content="">
   <meta name="dispatch-supabase-publishable-key" content="">
-  <meta name="dispatch-turnstile-site-key" content="">
   <title>Taxi Meter Dispatch</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous">
   <link rel="stylesheet" href="styles.css">
@@ -28,14 +27,13 @@
         <label>Phone number (including country code)<input name="phone" type="tel" autocomplete="tel" placeholder="+17195550123" maxlength="25" required></label>
         <label>Pickup address<input name="pickup" maxlength="300" required></label>
         <label>Destination<input name="destination" maxlength="300" required></label>
+        <label><span><input type="checkbox" name="roundTrip" style="width:auto"> Round trip (return to pickup address)</span></label>
         <label>Pickup time (leave blank for ASAP)<input name="pickupAt" type="datetime-local"></label>
         <label>Arrive by (optional)<input name="arriveBy" type="datetime-local"></label>
         <label>Passengers<input name="passengers" type="number" min="1" max="8" value="1" required></label>
         <label>Special instructions<textarea name="notes" maxlength="500" rows="3"></textarea></label>
-        <label><span><input type="checkbox" name="callConsent" style="width:auto"> I agree to receive an confirmation call about this booking at the number I provided.</span></label>
-        <div id="public-captcha"></div>
-        <p id="public-captcha-status" role="status" aria-live="polite"></p>
-        <button id="public-captcha-retry" class="button secondary" type="button" hidden>Retry security check</button>
+        <label><span><input type="checkbox" name="callConsent" style="width:auto"> I agree to receive a confirmation call about this booking at the number I provided.</span></label>
+        <div hidden aria-hidden="true"><label>Website<input name="bookingWebsite" type="text" tabindex="-1" autocomplete="off"></label></div>
         <button class="button primary" type="submit" disabled>Request ride</button>
         <p id="public-booking-status" role="status"></p>
       </form>

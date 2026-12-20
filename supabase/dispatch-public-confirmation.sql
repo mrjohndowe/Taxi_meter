@@ -19,7 +19,7 @@ $$;
 revoke all on function public.dispatch_public_companies() from public,anon,authenticated;
 grant execute on function public.dispatch_public_companies() to anon,authenticated;
 
--- Only the CAPTCHA-protected Edge Function may invoke this RPC.
+-- Only the privileged Edge Function may invoke this RPC; rate limits and idempotency are enforced below.
 create or replace function public.submit_public_dispatch_booking(
  p_link uuid,p_submission uuid,p_customer text,p_phone text,p_pickup text,p_destination text,
  p_pickup_at timestamptz,p_arrive_by timestamptz,p_passengers integer,p_notes text,p_call_consent boolean

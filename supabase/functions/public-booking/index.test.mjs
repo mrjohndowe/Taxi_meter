@@ -1,53 +1,64 @@
-// No live Supabase or Turnstile credentials or network calls are used.
+// No real Supabase credentials or network calls are used.
 import assert from "node:assert/strict";
-
 const vars=new Map([
   ["PUBLIC_BOOKING_ORIGIN","https://bookings.example.test"],
-  ["TURNSTILE_SECRET_KEY","fake-turnstile-secret"],
   ["SUPABASE_URL","https://example.supabase.co"],
-  ["SUPABASE_SECRET_KEYS", JSON.stringify({default:"sb_secret_fake_default",other:"sb_secret_fake_other"})],
+  ["SUPABASE_SECRET_KEYS",JSON.stringify({default:"sb_secret_fake_default",other:"sb_secret_fake_other"})],
 ]);
-let handler;
+let handler,rateLimited=false;
 const calls=[];
 globalThis.Deno={env:{get:name=>vars.get(name)},serve:fn=>{handler=fn;}};
 globalThis.fetch=async(url,init)=>{
   calls.push({url,init});
-  if(url.includes("/siteverify")){
-    return Response.json({success:true,hostname:"bookings.example.test",action:"ride_booking"});
-  }
   if(url.endsWith("/dispatch_public_companies")) return Response.json([{link:"company-link",name:"Example Company",extra:"not public"}]);
+  assert.ok(url.endsWith("/submit_public_dispatch_booking"),"Only the intended Supabase RPC may receive a request");
+  if(rateLimited)return Response.json({code:"P0001",message:"Too many recent requests"},{status:400});
   return Response.json("mock-booking-id");
 };
 await import("./index.ts");
-const booking={link:"11111111-1111-4111-8111-111111111111",submission:"22222222-2222-4222-8222-222222222222",customer:"Rider",phone:"+12025550101",pickup:"Pickup",destination:"Destination",notes:"",passengers:1,call_consent:false,pickup_at:null,arrive_by:null,captcha:"test-token"};
-function request(origin="https://bookings.example.test"){
-  return new Request("https://example.supabase.co/functions/v1/public-booking",{method:"POST",headers:{origin,"Content-Type":"application/json"},body:JSON.stringify(booking)});
-}
-assert.equal((await handler(request("https://unauthorized.example.test"))).status,403);
+const booking={link:"11111111-1111-4111-8111-111111111111",submission:"22222222-2222-4222-8222-222222222222",customer:"Rider",phone:"+12025550101",pickup:"Pickup",destination:"Destination",notes:"Please call on arrival",passengers:1,call_consent:false,pickup_at:null,arrive_by:null,round_trip:false,website:""};
+const endpoint="https://example.supabase.co/functions/v1/public-booking";
+const request=(body=booking,origin="https://bookings.example.test")=>new Request(endpoint,{method:"POST",headers:{origin,"Content-Type":"application/json"},body:JSON.stringify(body)});
+const payload=()=>JSON.parse(calls.at(-1).init.body);
+assert.equal((await handler(request(booking,"https://unauthorized.example.test"))).status,403);
 assert.equal(calls.length,0);
 assert.equal((await handler(request())).status,201);
-assert.equal(calls.length,2);
-let headers=new Headers(calls[1].init.headers);
+assert.equal(calls.length,1);
+let headers=new Headers(calls.at(-1).init.headers);
 assert.equal(headers.get("apikey"),"sb_secret_fake_default");
 assert.equal(headers.has("Authorization"),false);
+assert.equal(payload().p_notes,booking.notes);
+assert.equal(payload().p_call_consent,false);
+assert.equal((await handler(request({...booking,round_trip:true}))).status,201);
+assert.equal(payload().p_notes,"Round trip requested: return to original pickup address. "+booking.notes);
+assert.equal(payload().p_destination,"Destination");
+assert.equal(payload().p_call_consent,false);
+assert.equal((await handler(request({...booking,round_trip:true,notes:""}))).status,201);
+assert.equal(payload().p_notes,"Round trip requested: return to original pickup address.");
+const beforeInvalid=calls.length;
+assert.equal((await handler(request({...booking,website:"spam"}))).status,400);
+assert.equal((await handler(request({...booking,round_trip:"true"}))).status,400);
+assert.equal((await handler(request({...booking,round_trip:true,notes:"a".repeat(500)}))).status,400);
+assert.equal((await handler(request({...booking,phone:"invalid"}))).status,400);
+assert.equal(calls.length,beforeInvalid);
+rateLimited=true;
+assert.equal((await handler(request())).status,429);
+rateLimited=false;
 vars.set("PUBLIC_BOOKING_SECRET_KEY_NAME","other");
 assert.equal((await handler(request())).status,201);
-headers=new Headers(calls[3].init.headers);
+headers=new Headers(calls.at(-1).init.headers);
 assert.equal(headers.get("apikey"),"sb_secret_fake_other");
 assert.equal(headers.has("Authorization"),false);
+const beforeBadKey=calls.length;
 vars.set("PUBLIC_BOOKING_SECRET_KEY_NAME","nonexistent");
 assert.equal((await handler(request())).status,503);
-assert.equal(calls.length,4);
 vars.set("SUPABASE_SECRET_KEYS","not JSON");
 assert.equal((await handler(request())).status,503);
-assert.equal(calls.length,4);
-console.log("PASS: default and named secret keys, apikey-only auth, unknown and malformed configuration fail closed, origin check.");
+assert.equal(calls.length,beforeBadKey);
+console.log("PASS: no CAPTCHA, one-way/round-trip notes, honeypot, field validation, rate-limit response, origin and key checks.");
 
-
-// CORS preflight and companies request require no customer JWT.
 vars.set("SUPABASE_PUBLISHABLE_KEYS",JSON.stringify({default:"sb_publishable_fake_default"}));
 const start=calls.length;
-const endpoint="https://example.supabase.co/functions/v1/public-booking";
 const getRequest=new Request(endpoint+"/companies",{headers:{origin:"https://bookings.example.test"}});
 const preflight=await handler(new Request(endpoint,{method:"OPTIONS",headers:{origin:"https://bookings.example.test","Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"apikey,content-type"}}));
 assert.equal(preflight.status,204);

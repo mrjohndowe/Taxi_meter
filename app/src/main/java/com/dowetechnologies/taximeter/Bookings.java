@@ -5,6 +5,7 @@ import android.app.DatePickerDialog;
 import android.app.TimePickerDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
@@ -216,7 +217,8 @@ final class Bookings {
         String destination = booking.optString("destination");
         String pickup = booking.optString("pickup");
         boolean pickedUp = booking.optBoolean("pickedUp");
-        boolean hasDeadline = booking.optLong("arriveBy") > 0;
+        String bookingId = booking.optString("id");
+        boolean linked = app.meter.trip != null && bookingId.equals(app.meter.trip.data.optString("bookingId"));
         LinearLayout detail = app.stack();
         app.pad(detail, 16, 8);
         app.add(detail, app.text(pickupLabel(booking.optLong("pickupAt")) + "\nPickup: " + pickup
@@ -235,26 +237,63 @@ final class Bookings {
         ScrollView scroll = new ScrollView(app);
         scroll.addView(detail);
         AlertDialog dialog = new AlertDialog.Builder(app).setTitle(booking.optString("name")).setView(scroll)
-                .setPositiveButton(pickedUp ? "Arrived" : "Picked up", (d, which) -> {
-                    if (pickedUp) remove(index, "Mark this booking as arrived?");
-                    else if (hasDeadline) markPickedUp(index);
-                    else remove(index, "Mark this customer as picked up?");
+                .setPositiveButton(linked ? "Open meter" : pickedUp ? "Arrived" : "Picked up · Start fare", (d, which) -> {
+                    if (linked) app.showMeter();
+                    else if (pickedUp) remove(index, "Mark this booking as arrived?");
+                    else app.beginBookedHire(bookingId);
                 })
-                .setNegativeButton("Close", null).setNeutralButton("Edit", (d, which) -> edit(index)).create();
-        app.add(detail, app.button("Cancel booking", false, () -> {
-            dialog.dismiss();
-            remove(index, "Cancel this pickup booking?");
-        }), 8);
+                .setNegativeButton("Close", null).create();
+        if (!pickedUp && !linked) {
+            dialog.setButton(AlertDialog.BUTTON_NEUTRAL, "Edit", (d, which) -> edit(index));
+            app.add(detail, app.button("Cancel booking", false, () -> {
+                dialog.dismiss();
+                remove(index, "Cancel this pickup booking?");
+            }), 8);
+        }
         dialog.show();
     }
 
-    private void markPickedUp(int index) {
-        reloadQueue();
-        JSONObject booking = queue.optJSONObject(index);
-        try { booking.put("pickedUp", true); }
-        catch (JSONException error) { throw new IllegalStateException(error); }
-        save();
-        BookingReminder.cancel(app, booking.optString("id"));
+    static JSONObject find(SharedPreferences prefs, String id) {
+        if (id == null || id.isEmpty()) return null;
+        JSONArray queue = readQueue(prefs);
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject booking = queue.optJSONObject(i);
+            if (booking != null && id.equals(booking.optString("id"))) return booking;
+        }
+        return null;
+    }
+
+    // A confirmed pickup stays visible as En route until its linked hire is finished.
+    static void recordPickup(Context context, Meter.Trip trip) {
+        String id = trip.data.optString("bookingId");
+        if (id.isEmpty()) return;
+        SharedPreferences prefs = BookingReminder.preferences(context);
+        JSONArray queue = readQueue(prefs);
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject booking = queue.optJSONObject(i);
+            if (booking != null && id.equals(booking.optString("id"))) {
+                Meter.put(booking, "pickedUp", true);
+                prefs.edit().putString(BookingReminder.BOOKING_PREF, queue.toString()).apply();
+                break;
+            }
+        }
+        BookingReminder.cancel(context, id);
+    }
+
+    static void completeHire(Context context, Meter.Trip trip) {
+        String id = trip.data.optString("bookingId");
+        if (id.isEmpty()) return;
+        SharedPreferences prefs = BookingReminder.preferences(context);
+        JSONArray queue = readQueue(prefs);
+        for (int i = 0; i < queue.length(); i++) {
+            JSONObject booking = queue.optJSONObject(i);
+            if (booking != null && id.equals(booking.optString("id"))) {
+                queue.remove(i);
+                prefs.edit().putString(BookingReminder.BOOKING_PREF, queue.toString()).apply();
+                break;
+            }
+        }
+        BookingReminder.cancel(context, id);
     }
 
     private void remove(int index, String title) {

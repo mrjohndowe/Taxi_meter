@@ -779,95 +779,20 @@ for (const button of document.querySelectorAll(".close")) button.addEventListene
 
 const publicForm = el("public-booking-form");
 let guestAttempt = null;
-let captchaWidget = null;
-let captchaToken = "";
+let guestReady = false;
 let guestSubmitting = false;
-let captchaLoading = false;
-function setCaptchaToken(token = "") {
-  captchaToken = token;
-  publicForm.querySelector('button[type="submit"]').disabled = guestSubmitting || !captchaToken;
+const roundTripNote = "Round trip requested: return to original pickup address.";
+function updateGuestSubmit() {
+  publicForm.querySelector('button[type="submit"]').disabled = !guestReady || guestSubmitting;
 }
-function captchaStatus(text, showRetry = false) {
-  el("public-captcha-status").textContent = text;
-  const retry = el("public-captcha-retry");
-  retry.hidden = !showRetry;
-  retry.disabled = guestSubmitting || captchaLoading;
-}
-function captchaError(code) {
-  const id = String(code ?? "").replace(/[^0-9]/g, "").slice(0, 12);
-  const messages = {
-    "110100": "The security site key is invalid. Contact dispatch.",
-    "110110": "The security site key was not found. Contact dispatch.",
-    "110200": "This booking website is not an authorized Turnstile hostname. Contact dispatch.",
-    "110600": "The security check timed out. Check your device clock and retry.",
-    "110620": "The security check timed out. Please retry.",
-    "200100": "Check your device clock and clear the page cache, then retry.",
-    "200500": "Cloudflare could not load its security check. Try another browser or network; check whether a VPN or content blocker is interfering.",
-    "400020": "The security site key is invalid. Contact dispatch.",
-    "400021": "The security site key does not match the site's region. Contact dispatch.",
-    "400070": "The security site key is disabled. Contact dispatch."
-  };
-  return (messages[id] || "Security check failed. Retry or try a different browser or network.") + (id ? " (Code " + id + ")" : "");
-}
-function retryGuestCaptcha() {
-  if (guestSubmitting || captchaLoading) return;
-  setCaptchaToken();
-  captchaStatus("Loading security check...");
-  if (captchaWidget !== null && window.turnstile) {
-    try {
-      window.turnstile.reset(captchaWidget);
-      return;
-    } catch {
-      try { window.turnstile.remove(captchaWidget); } catch {}
-      captchaWidget = null;
-    }
-  }
-  loadGuestCaptcha();
-}
-function loadGuestCaptcha() {
-  const sitekey = document.querySelector('meta[name="dispatch-turnstile-site-key"]')?.content;
-  if (!sitekey) { captchaStatus("Online booking security is not configured. Contact dispatch."); return; }
-  if (captchaLoading || captchaWidget !== null) return;
-  captchaLoading = true;
-  setCaptchaToken();
-  captchaStatus("Loading security check...");
-  const render = () => {
-    captchaLoading = false;
-    try {
-      captchaWidget = window.turnstile.render("#public-captcha", {
-        sitekey, action: "ride_booking", theme: "auto", size: "flexible", retry: "auto", "retry-interval": 8000,
-        callback: token => { setCaptchaToken(token); captchaStatus(""); },
-        "expired-callback": () => { setCaptchaToken(); captchaStatus("Security check expired. Please retry.", true); },
-        "timeout-callback": () => { setCaptchaToken(); captchaStatus("Security check timed out. Please retry.", true); },
-        "unsupported-callback": () => { setCaptchaToken(); captchaStatus("This browser is not supported by the security check. Try a current browser.", true); },
-        "error-callback": code => { setCaptchaToken(); captchaStatus(captchaError(code), true); return true; }
-      });
-    } catch {
-      setCaptchaToken();
-      captchaStatus("Security check could not start. Retry or reload the page.", true);
-    }
-  };
-  if (window.turnstile) { render(); return; }
-  const script = document.createElement("script");
-  script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-  script.async = true;
-  script.onload = render;
-  script.onerror = () => {
-    captchaLoading = false;
-    script.remove();
-    setCaptchaToken();
-    captchaStatus("Cloudflare's security script could not load. Check your connection or content blocker, then retry.", true);
-  };
-  document.head.append(script);
-}
-el("public-captcha-retry").addEventListener("click", retryGuestCaptcha);
-
 function guestPhone(value) {
   const phone = value.replace(/[^\d+]/g,"");
   return /^\d{10}$/.test(phone) ? "+1"+phone : phone;
 }
 function guestStatus(message) { el("public-booking-status").textContent = message; }
 async function loadGuestCompanies() {
+  guestReady = false;
+  updateGuestSubmit();
   try {
     const config = projectSettings();
     const companyResult = await request(config,"/functions/v1/public-booking/companies");
@@ -876,33 +801,35 @@ async function loadGuestCompanies() {
     publicForm.elements.company.replaceChildren(new Option("Choose your taxi company",""),...companies.map(c=>new Option(c.name,c.link)));
     const chosen = new URLSearchParams(location.search).get("company");
     if(companies.some(c=>c.link===chosen)) publicForm.elements.company.value=chosen;
-    if(!companies.length) guestStatus("No companies currently accept online bookings.");
-    loadGuestCaptcha();
+    guestReady = companies.length > 0;
+    if(!guestReady) guestStatus("No companies currently accept online bookings.");
   } catch(error){guestStatus(error.message);}
+  finally {updateGuestSubmit();}
 }
 publicForm.addEventListener("submit",async event=>{
   event.preventDefault();
-  if(!captchaToken || guestSubmitting)return;
+  if(!guestReady || guestSubmitting)return;
   const f=new FormData(publicForm);
   const date=value=>value?new Date(value).toISOString():null;
-  const details={link:f.get("company"),customer:f.get("customer").trim(),phone:guestPhone(f.get("phone")),pickup:f.get("pickup").trim(),destination:f.get("destination").trim(),pickup_at:date(f.get("pickupAt")),arrive_by:date(f.get("arriveBy")),passengers:Number(f.get("passengers")),notes:f.get("notes").trim(),call_consent:f.has("callConsent")};
+  const details={link:f.get("company"),customer:f.get("customer").trim(),phone:guestPhone(f.get("phone")),pickup:f.get("pickup").trim(),destination:f.get("destination").trim(),pickup_at:date(f.get("pickupAt")),arrive_by:date(f.get("arriveBy")),passengers:Number(f.get("passengers")),notes:f.get("notes").trim(),round_trip:f.has("roundTrip"),call_consent:f.has("callConsent"),website:f.get("bookingWebsite")||""};
   if(!/^\+[1-9]\d{7,14}$/.test(details.phone)){guestStatus("Enter a valid phone number with country code.");return;}
+  if(details.round_trip && (roundTripNote + (details.notes ? " " + details.notes : "")).length > 500){guestStatus("Shorten the special instructions to allow room for the round-trip note.");return;}
   const fingerprint=JSON.stringify(details);
   if(guestAttempt?.fingerprint!==fingerprint)guestAttempt={fingerprint,id:crypto.randomUUID()};
   guestSubmitting = true;
-  setCaptchaToken(captchaToken);
+  updateGuestSubmit();
+  guestStatus("Submitting your booking...");
   try {
     const config=projectSettings();
-    const response=await fetch(config.url+"/functions/v1/public-booking",{method:"POST",headers:{apikey:config.key,"Content-Type":"application/json"},body:JSON.stringify({...details,submission:guestAttempt.id,captcha:captchaToken}),signal:AbortSignal.timeout(15000)});
+    const response=await fetch(config.url+"/functions/v1/public-booking",{method:"POST",headers:{apikey:config.key,"Content-Type":"application/json"},body:JSON.stringify({...details,submission:guestAttempt.id}),signal:AbortSignal.timeout(15000)});
     const result=await response.json();
     if(!response.ok)throw new Error(result.error||"Booking unavailable.");
     publicForm.reset();guestAttempt=null;
     guestStatus("Request received. Reference: "+result.booking_id+". This is not yet a confirmed ride.");
   } catch(error){guestStatus(error.message);}
-  finally{guestSubmitting = false; retryGuestCaptcha();}
+  finally{guestSubmitting = false; updateGuestSubmit();}
 });
 loadGuestCompanies();
-
 
 let selectedRequest = null;
 let editingDispatchBooking = null;
